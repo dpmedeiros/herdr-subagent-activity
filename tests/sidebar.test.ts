@@ -3,7 +3,10 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { THEME, defineActivityTests, driver, type Exec as ActivityExec, type Mounted, type Term as ActivityTerm, type Win } from "./helper-activity";
+import {
+  THEME, defineActivityTests, defineGuideTests, driver, guideCells, type Exec as ActivityExec, type Mounted,
+  type Term as ActivityTerm, type Win,
+} from "./helper-activity";
 
 const source = (await readFile(new URL("../mods/sheet-side-subagent-activity/agents.js", import.meta.url), "utf8"))
   .replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
@@ -36,10 +39,9 @@ function spins(node: any): boolean {
   return Boolean(node.spin) || (node.children ?? []).some((child: any) => typeof child !== "string" && spins(child));
 }
 
-// A helper row as [name, depth, status]: each tree line is an empty div before the name and the mark.
+// A helper row as [name, depth, status]: each tree line is a guide cell before the name and the mark.
 function helperRow(node: any) {
-  const depth = node.children.filter((child: any) => typeof child !== "string" && child.children.length === 0).length;
-  return [textOf(node).trim(), depth, spins(node) ? "working" : "idle"];
+  return [textOf(node).trim(), guideCells(node).length, spins(node) ? "working" : "idle"];
 }
 
 const REVIEW = "a1111111111111111";
@@ -316,7 +318,7 @@ test("a subagent whose file exists nowhere gets six looks in the sidebar, then s
   for (const call of view.calls) expect(call.flat()).not.toContain(shell);
 }));
 
-// The live activity of a working subagent: the cases are in helper-activity.ts.
+// The live activity of a working subagent, and the tree guides of the rows: the cases are in helper-activity.ts.
 // The list is built as the app builds it (persist), over terminals that the cases change between renders.
 function mountAgentList({ terms, exec, window }: { terms: ActivityTerm[]; exec: ActivityExec; window: () => Win }): Mounted {
   const { cx, exec: counted, api } = driver(exec);
@@ -325,3 +327,4 @@ function mountAgentList({ terms, exec, window }: { terms: ActivityTerm[]; exec: 
 }
 
 defineActivityTests("the sidebar", mountAgentList);
+defineGuideTests("the sidebar", mountAgentList);

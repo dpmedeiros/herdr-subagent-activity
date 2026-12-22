@@ -325,6 +325,13 @@ function norm(text: string) {
   return text.replace(/\s+/g, " ").trim();
 }
 
+// The tree guides of a helper row: the children in front of its name, the first one that holds a text. A guide cell
+// holds none, however it is drawn: one element, or split into halves.
+export function guideCells(row: any): any[] {
+  const name = row.children.findIndex((child: unknown) => norm(textOf(child)) !== "");
+  return row.children.slice(0, name < 0 ? row.children.length : name);
+}
+
 function walk(node: any, visit: (node: any, chain: any[]) => void, chain: any[] = []) {
   if (!node || typeof node === "string") {
     return;
@@ -394,10 +401,8 @@ class Row {
   // The whole row as data, its text and its tooltip and the rest: nothing secret may be in it.
   get blob() { return JSON.stringify(this.node, (_key, value) => typeof value === "function" ? undefined : value); }
 
-  // The tree lines in front of the name: its empty children, but for a spinner.
-  get depth() {
-    return this.node.children.filter((c: any) => typeof c !== "string" && c.children.length === 0 && !called(c, "spin")).length;
-  }
+  // The tree lines in front of the name: one guide cell each.
+  get depth() { return guideCells(this.node).length; }
 
   get working() {
     let spins = false;
@@ -1439,4 +1444,320 @@ export function defineActivityTests(label: string, mount: Mount) {
     await s.tick();
     expectPlain(s.row(s.subs[0]), "Review");
   }));
+}
+
+// ---- The tree guides: the cells in front of a helper row's name, drawn as the lines of a tree.
+//
+// What the cases rely on, from the contract:
+//   - a row's guides are its first `depth` children, one cell each, and none holds text (see guideCells());
+//   - a cell is `│` (an ancestor's vertical passing by), an elbow `├` or `└` (the row's own connector), or blank;
+//   - a line is a border: `border_l` is a vertical, `border_b` is the horizontal arm of an elbow;
+//   - a cell takes the row's whole height by `self_stretch`, `h_full`, `size_full` or a height of 100%, or by the row's
+//     `items_stretch`; no cell, and nothing on the way from a cell to its arm, has a height or an offset in pixels;
+//   - the arm sits at the half of the cell's height, inside the cell: on an element of that height (`h_1_2`, "50%",
+//     or one of two `flex_1` siblings), or one placed there (`top_1_2`, "50%"). A `├`'s vertical goes on below the arm,
+//     a `└`'s does not; a vertical in the cell's top half joins the one of the row above;
+//   - the row element, the one that holds the guide cells, has no vertical padding or margin (`p`, `py`, `pt`, `pb`,
+//     `m`, `my`, `mt`, `mb` of a length other than 0), so that the cells reach its top and bottom edges and the
+//     verticals of two rows touch. What keeps a phrase row's two text lines off those edges is a padding or a margin on
+//     what holds them: above the name, and below the phrase, on the elements on the way down to each text.
+
+type Guide = "" | "│" | "├" | "└";
+
+const PIXEL_HEIGHTS = ["h", "min_h", "max_h", "size"];
+const PIXEL_OFFSETS = ["mt", "mb", "my", "m", "pt", "pb", "py", "p", "top", "bottom", "inset"];
+const PIXEL_PLACEMENTS = [...PIXEL_HEIGHTS, ...PIXEL_OFFSETS];
+const STRETCHES = ["self_stretch", "h_full", "size_full", "min_h_full"];
+const OWN_ALIGNS = ["self_start", "self_end", "self_center", "self_baseline", "self_flex_start", "self_flex_end"];
+const HALVES = ["h_1_2", "top_1_2", "bottom_1_2", "min_h_1_2", "max_h_1_2"];
+const HALF_LENGTHS = ["h", "min_h", "max_h", "top", "bottom"];
+const GROWS = ["flex_1", "flex_grow", "flex_auto"];
+const SPACE_ABOVE = ["p", "py", "pt", "m", "my", "mt"];
+const SPACE_BELOW = ["p", "py", "pb", "m", "my", "mb"];
+const SPACE_VERTICAL = [...new Set([...SPACE_ABOVE, ...SPACE_BELOW])];
+
+// The four helper rows of one agent, and the tree they make: Xray (├), Yankee under it (│ └), Zulu (└), Whiskey under
+// it (blank └). The guides of the rows take each kind of cell once or more.
+const GUIDED: { sub: Sub; name: string; phrase: string; lines: Guide[] }[] = [
+  {
+    sub: { id: A, title: "Xray", meta: { description: "Xray", spawnDepth: 1 }, log: lines(read("/a/x.py")) },
+    name: "Xray", phrase: "Reading x.py", lines: ["├"],
+  },
+  {
+    sub: {
+      id: B, title: "Yankee", log: lines(read("/a/y.py")),
+      meta: { description: "Yankee", spawnDepth: 2, parentAgentId: A },
+    },
+    name: "Yankee", phrase: "Reading y.py", lines: ["│", "└"],
+  },
+  {
+    sub: { id: C, title: "Zulu", meta: { description: "Zulu", spawnDepth: 1 }, log: lines(read("/a/z.py")) },
+    name: "Zulu", phrase: "Reading z.py", lines: ["└"],
+  },
+  {
+    sub: {
+      id: D, title: "Whiskey", log: lines(read("/a/w.py")),
+      meta: { description: "Whiskey", spawnDepth: 2, parentAgentId: C },
+    },
+    name: "Whiskey", phrase: "Reading w.py", lines: ["", "└"],
+  },
+];
+
+type GuideRow = (typeof GUIDED)[number] & { row: Row; cells: any[] };
+
+const PHRASE_STATES: [string, boolean][] = [["in a row with no phrase", false], ["in a row with a phrase", true]];
+
+function isPixels(value: unknown): boolean {
+  if (typeof value === "number") {
+    return value !== 0;
+  }
+  return typeof value === "string" && /^-?\d*\.?\d+(px|rem)$/.test(value) && parseFloat(value) !== 0;
+}
+
+// The calls of `methods` that give a length in pixels (or rem), as "method(length)".
+function pixelCalls(node: any, methods: string[]): string[] {
+  return callsOf(node).filter(c => methods.includes(c[0] as string) && isPixels(c[1])).map(c => `${c[0]}(${c[1]})`);
+}
+
+function elementsOf(node: any): any[] {
+  return (node.children ?? []).filter((child: unknown) => typeof child === "object" && child !== null);
+}
+
+// The node and what is under it, the node first.
+function subtree(node: any): any[] {
+  return [node, ...elementsOf(node).flatMap(subtree)];
+}
+
+// The nodes from `from` down to `to`, both included; none when `to` is not under `from`.
+function pathTo(from: any, to: any): any[] {
+  if (from === to) {
+    return [from];
+  }
+  for (const child of elementsOf(from)) {
+    const path = pathTo(child, to);
+    if (path.length > 0) {
+      return [from, ...path];
+    }
+  }
+  return [];
+}
+
+function stretches(cell: any, row: any): boolean {
+  const full = (c: unknown[]) => STRETCHES.includes(c[0] as string)
+    || (c[0] === "h" || c[0] === "size") && c[1] === "100%";
+  const own = callsOf(cell).some(full);
+  const align = callsOf(row).filter(c => String(c[0]).startsWith("items_")).at(-1)?.[0];
+  return own || (align === "items_stretch" && !OWN_ALIGNS.some(method => called(cell, method)));
+}
+
+function isHalf(node: any, parent: any): boolean {
+  const half = (c: unknown[]) => HALVES.includes(c[0] as string)
+    || HALF_LENGTHS.includes(c[0] as string) && /^50(\.0+)?%$/.test(String(c[1]));
+  const placed = callsOf(node).some(half);
+  const siblings = elementsOf(parent);
+  const shared = siblings.length === 2 && siblings.every(sibling => GROWS.some(method => called(sibling, method)));
+  return placed || shared;
+}
+
+// Whether a cell carries a vertical over its whole height: on itself, or on each of the parts it is split into.
+function spansWhole(cell: any): boolean {
+  const parts = elementsOf(cell);
+  return called(cell, "border_l") || (parts.length > 0 && parts.every(part => called(part, "border_l")));
+}
+
+function armsIn(cell: any): any[] {
+  return subtree(cell).filter(node => called(node, "border_b"));
+}
+
+function verticalsIn(cell: any): any[] {
+  return subtree(cell).filter(node => called(node, "border_l"));
+}
+
+// A vertical that is not the arm's own element and is under or after it: it goes on below the arm.
+function continuesBelow(cell: any, arm: any): boolean {
+  const all = subtree(cell);
+  const armAt = all.indexOf(arm);
+  const inArm = subtree(arm);
+  return verticalsIn(cell).some(vertical => vertical !== arm
+    && (pathTo(vertical, arm).length > 0 || (all.indexOf(vertical) > armAt && !inArm.includes(vertical))));
+}
+
+function startsAtTop(cell: any, arm: any): boolean {
+  const all = subtree(cell);
+  return verticalsIn(cell).some(vertical => all.indexOf(vertical) <= all.indexOf(arm));
+}
+
+function describeCell(row: GuideRow, index: number): string {
+  return `${row.name}, guide ${index} (${row.lines[index] || "blank"})`;
+}
+
+// The cell of the row's own connector, the last one, and the one arm it draws: null when it draws none or several.
+function ownCell(row: GuideRow): any {
+  return row.cells.at(-1);
+}
+
+function ownArm(row: GuideRow): any | null {
+  const arms = armsIn(ownCell(row));
+  return arms.length === 1 ? arms[0] : null;
+}
+
+function placedInPixels(row: GuideRow): string[] {
+  const arm = ownArm(row);
+  if (!arm) {
+    return [`${row.name}: ${armsIn(ownCell(row)).length} arms, not one`];
+  }
+  const calls = pathTo(ownCell(row), arm).flatMap(node => pixelCalls(node, PIXEL_PLACEMENTS));
+  return calls.map(call => `${row.name}: ${call}`);
+}
+
+function halfProblem(row: GuideRow): string[] {
+  const arm = ownArm(row);
+  const path = arm ? pathTo(ownCell(row), arm) : [];
+  if (path.length < 2) {
+    return [`${row.name}: the arm is ${arm ? "the cell itself" : "not one"}, not inside the cell`];
+  }
+  const halved = path.slice(1).some((node, i) => isHalf(node, path[i]));
+  return halved ? [] : [`${row.name}: nothing on the way to the arm is at the half`];
+}
+
+function goesOnBelow(row: GuideRow): boolean {
+  const arm = ownArm(row);
+  return arm !== null && continuesBelow(ownCell(row), arm);
+}
+
+function joinsAbove(row: GuideRow): boolean {
+  const arm = ownArm(row);
+  return arm !== null && startsAtTop(ownCell(row), arm);
+}
+
+function unstretched(row: GuideRow): string[] {
+  const drawn = row.cells.map((cell, i) => ({ cell, i })).filter(({ i }) => row.lines[i] !== "");
+  return drawn.filter(({ cell }) => !stretches(cell, row.row.node)).map(({ i }) => describeCell(row, i));
+}
+
+function fixedHeights(row: GuideRow): string[] {
+  return row.cells.flatMap((cell, i) => {
+    return pixelCalls(cell, PIXEL_HEIGHTS).map(call => `${describeCell(row, i)}: ${call}`);
+  });
+}
+
+// The padding or margin of `methods` that a node asks for, as "method(length)": a length of 0 is none. The kit's
+// named sizes (`py_2`, `pt_px`) count too, but for the ones that end in `_0`.
+function spaceCalls(node: any, methods: string[]): string[] {
+  const named = new RegExp(`^(${methods.join("|")})_(?!0$)`);
+  const asks = (c: unknown[]) => (methods.includes(c[0] as string) && isPixels(c[1])) || named.test(String(c[0]));
+  return callsOf(node).filter(asks).map(c => `${c[0]}(${c[1] ?? ""})`);
+}
+
+function rowSpace(row: GuideRow): string[] {
+  return spaceCalls(row.row.node, SPACE_VERTICAL).map(call => `${row.name}: ${call}`);
+}
+
+// What keeps a phrase row's lines off its edges: space above the name and below the phrase, set on an element on the
+// way down from the row to each text, not on the row.
+function textSpaceMissing(row: GuideRow): string[] {
+  const above = holding(row.row.node, text => text === row.name)?.slice(1) ?? [];
+  const below = holding(row.row.node, text => text === row.phrase)?.slice(1) ?? [];
+  return [
+    ...(above.some(node => spaceCalls(node, SPACE_ABOVE).length > 0) ? [] : [`${row.name}: nothing above its name`]),
+    ...(below.some(node => spaceCalls(node, SPACE_BELOW).length > 0) ? [] : [`${row.name}: nothing below its phrase`]),
+  ];
+}
+
+// The 26 px a row asks for, as "h(26)" (exactly) and "min_h(26)" (at least): what it has of the two.
+function heightOf(row: GuideRow): string[] {
+  const calls = callsOf(row.row.node);
+  const asks = (method: string) => calls.some(c => c[0] === method && c[1] === 26) ? `${method}(26)` : "";
+  return [asks("h"), asks("min_h")];
+}
+
+function guided(mount: Mount, phrased: boolean, check: (rows: GuideRow[]) => void | Promise<void>) {
+  return scene(mount, GUIDED.map(g => g.sub), async s => {
+    if (phrased) {
+      await s.tick();
+    }
+    const rows = GUIDED.map(g => {
+      const row = s.row(g.sub);
+      return { ...g, row, cells: row.node.children.slice(0, g.lines.length) };
+    });
+    // The fixture is what the cases say it is: each row has its phrase or none, and as many guides as its depth.
+    for (const g of rows) {
+      expect(g.row.text).toBe(norm(phrased ? `${g.name} ${g.phrase}` : g.name));
+      expect(guideCells(g.row.node)).toHaveLength(g.lines.length);
+    }
+    await check(rows);
+  });
+}
+
+export function defineGuideTests(label: string, mount: Mount) {
+  const shelled = HAS_SH ? test : test.skip;
+  for (const [when, phrased] of PHRASE_STATES) {
+    const t = (name: string, check: (rows: GuideRow[]) => void) => {
+      shelled(`${label}: ${name} ${when}`, () => guided(mount, phrased, check));
+    };
+
+    t("the tree guides of a row are as many as its depth, and its name and spinner stay", rows => {
+      expect(rows.map(g => [g.row.depth, g.row.working])).toEqual(rows.map(g => [g.lines.length, true]));
+    });
+
+    t("no tree guide has a height in pixels", rows => {
+      expect(rows.flatMap(fixedHeights)).toEqual([]);
+    });
+
+    t("every tree guide that draws a line takes the row's whole height", rows => {
+      expect(rows.flatMap(unstretched)).toEqual([]);
+    });
+
+    t("a passing vertical runs over its cell's whole height and draws no arm", rows => {
+      const passing = rows.flatMap(g => g.cells.filter((_, i) => g.lines[i] === "│"));
+      expect(passing).toHaveLength(1);
+      expect(passing.map(spansWhole)).toEqual([true]);
+      expect(passing.map(cell => armsIn(cell).length)).toEqual([0]);
+    });
+
+    t("a blank guide cell draws nothing", rows => {
+      const blank = rows.flatMap(g => g.cells.filter((_, i) => g.lines[i] === ""));
+      expect(blank).toHaveLength(1);
+      expect(blank.map(cell => [armsIn(cell).length, verticalsIn(cell).length])).toEqual([[0, 0]]);
+    });
+
+    t("an elbow's arm is not put by a height or an offset in pixels", rows => {
+      expect(rows.flatMap(placedInPixels)).toEqual([]);
+    });
+
+    t("an elbow's arm sits inside its cell, on the half of its height", rows => {
+      expect(rows.flatMap(halfProblem)).toEqual([]);
+    });
+
+    t("a ├ elbow's vertical goes on below its arm, to the next sibling", rows => {
+      const elbows = rows.filter(g => g.lines.at(-1) === "├");
+      expect(elbows).toHaveLength(1);
+      expect(elbows.map(goesOnBelow)).toEqual([true]);
+    });
+
+    t("a └ elbow's vertical ends at its arm", rows => {
+      const elbows = rows.filter(g => g.lines.at(-1) === "└");
+      expect(elbows).toHaveLength(3);
+      expect(elbows.map(g => ownArm(g) !== null && !goesOnBelow(g))).toEqual([true, true, true]);
+    });
+
+    t("an elbow's vertical starts at the top of its cell, to join the row above", rows => {
+      expect(rows.filter(g => !joinsAbove(g)).map(g => g.name)).toEqual([]);
+    });
+
+    t("a row is 26 px high with no phrase, and at least 26 px with one", rows => {
+      expect(rows.map(heightOf)).toEqual(rows.map(() => (phrased ? ["", "min_h(26)"] : ["h(26)", ""])));
+    });
+
+    // The guide cells stretch inside the row's content box: a padding on the row leaves a gap above and below each.
+    t("the row that holds the tree guides has no vertical padding or margin", rows => {
+      expect(rows.flatMap(rowSpace)).toEqual([]);
+    });
+
+    if (phrased) {
+      t("the space that keeps the two text lines off the row's edges is on the text, not on the row", rows => {
+        expect(rows.flatMap(textSpaceMissing)).toEqual([]);
+      });
+    }
+  }
 }

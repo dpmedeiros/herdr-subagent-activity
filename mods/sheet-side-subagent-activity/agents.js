@@ -223,6 +223,30 @@ function mark(t, status, compact = false) {
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
 }
 
+// One cell of a helper row's tree guides: 9 px wide, as high as the row. "│" is an ancestor's vertical passing by,
+// "├" and "└" the row's own elbow, "" nothing. An elbow is split into two halves of the row's height: its vertical
+// comes down the top half and turns into the arm at its bottom, which is the row's middle; a "├" goes on in the
+// bottom half to the next sibling, a "└" ends at the arm.
+function guideCell(t, line) {
+  if (line === "│") {
+    return guideVertical(t, guideFrame(div()));
+  }
+  if (line !== "├" && line !== "└") {
+    return guideFrame(div());
+  }
+  const arm = guideVertical(t, div().flex_1()).border_b(1.5).rounded_bl(6);
+  const below = div().flex_1().when(line === "├", el => guideVertical(t, el));
+  return guideFrame(v_flex()).child(arm).child(below);
+}
+
+function guideFrame(el) {
+  return el.self_stretch().w(9).mr(4).flex_none();
+}
+
+function guideVertical(t, el) {
+  return el.border_l(1.5).border_color(t.input);
+}
+
 // Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
 // each time: several copies of this mod share the store, and none may write over another's click.
 function helperChoices() {
@@ -585,15 +609,15 @@ export class AgentList {
       .text_color(k.address === shown ? t.foreground : k.ghost ? t.dim : t.muted)
       .child(k.name || k.template || k.program?.name || k.address);
     return h_flex().id(`helper-${parent}-${k.address}`).pl(28).pr(8).rounded(7).flex_none().items_center()
-      .when(!phrase, el => el.h(26)).when(Boolean(phrase), el => el.min_h(26).py(2))
+      .when(!phrase, el => el.h(26)).when(Boolean(phrase), el => el.min_h(26))
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
       .on_click(() => k.rec ? run("pane.focus", { terminal: k.owner }) : run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
-      .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
-        .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
-        .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
+      .children(lines.map(line => guideCell(t, line)))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(phrase
-        ? v_flex().flex_1().min_w(0).child(name)
+        // The 2 px above the name and below the phrase are on this column, not on the row: the guide cells stretch
+        // inside the row's padding box, and a padding on the row would leave a gap in the verticals of two rows.
+        ? v_flex().flex_1().min_w(0).py(2).child(name)
           .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).tooltip(phrase).child(phrase))
         : name)
       .child(mark(t, status, byPriority));

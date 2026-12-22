@@ -19,7 +19,7 @@ The copy of LICENSE in this repository is that file, unchanged.
 Base revision
 
 The mod is the `sheet-side` mod of the released herdr-app v0.1.21 with one file,
-agents.js, replaced by the version from herdr-app commit 340199c, on the branch
+agents.js, replaced by a version based on herdr-app commit 340199c, on the branch
 `feat-helper-live-activity` of https://github.com/dpmedeiros/herdr-app. That
 commit is built on unreleased subagent-row work (pull request
 herdrdev/herdr-app#1913). menus.js and sidebar.js are the v0.1.21 files
@@ -33,7 +33,9 @@ Compared with the `sheet-side` mod and `main` layout as released in v0.1.21:
     runs inside its agent's process, nested under its parent, using the helper
     meta lookup by subagent id. A working Claude Code subagent row gets a dim
     second line with its latest tool call, read from the subagent's transcript.
-    This is the only substantive change.
+    Compared with commit 340199c, the tree guides of a subagent row (`guideCell`)
+    are redrawn so that they stretch to the height of a two-line row. This is
+    the only substantive change.
   - main.js and spaces.js differ from v0.1.21 only by the rename: the
     `openOverlay` call that names the mod itself (main.js line 74, spaces.js
     line 353) uses `sheet-side-subagent-activity`.

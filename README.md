@@ -2,7 +2,7 @@
 
 A layout and a sidebar mod for [Herdr](https://herdr.dev) that show what each working Claude Code subagent is doing. In the Agents list, a subagent row that is working gets a dim second line with its latest tool call, for example "Reading main.js".
 
-![Herdr + subagent activity](preview.png)
+![The Herdr side panel with a dim activity line under each working Claude Code subagent](preview.png)
 
 This is a derivative of Herdr's shipped `main` layout and its `sheet-side` sidebar mod. It is not an official Herdr project. The only visible difference from `main` is the second line on working Claude Code subagent rows in the side panel. See [NOTICE](NOTICE) for what it is derived from and what was changed.
 
@@ -11,7 +11,7 @@ This is a derivative of Herdr's shipped `main` layout and its `sheet-side` sideb
 
 ## What you see
 
-The window is the `main` layout: the sidebar with Spaces and Agents on the left, tabs on top, the active tab's panes, and Files and Changes beside the panes when open. Agents are listed as in `main`, and the subagents an agent runs inside its own process are listed under it.
+The window is the `main` layout: the sidebar with Spaces and Agents on the left, tabs on top, the active tab's panes, and Files and Changes beside the panes when open. Stock Herdr 0.1.21 does not draw rows for the subagents an agent runs inside its own process (Claude Code's subagents); its `main` layout shows no helper rows for them. This layout does: each such subagent is listed under its agent, nested under the subagent that started it.
 
 A subagent row has its name on the first line. While the subagent is working, a second line in dim text shows its latest tool call:
 
@@ -24,21 +24,22 @@ The line is cut to 120 characters, and hovering it shows the full phrase. It is 
 
 ## Install
 
-Copy the mod folder and the layout file into your Herdr home, then check the mod and switch to the layout:
+Copy the mod folder and the layout file into your Herdr home, then check the mod and switch to the layout. The `mkdir` matters on a home that Herdr has not started in yet: without it, `cp -R` can copy the folder's contents into a new `mods` instead of the folder itself.
 
 ```sh
+mkdir -p ~/.config/herdr-app/mods ~/.config/herdr-app/layouts
 cp -R mods/sheet-side-subagent-activity ~/.config/herdr-app/mods/
 cp layouts/herdr-subagent-activity.json ~/.config/herdr-app/layouts/
 herdr-app check ~/.config/herdr-app/mods/sheet-side-subagent-activity
-herdr-app do layout.switch --name herdr-subagent-activity
+herdr-app do layout.switch '{"name":"herdr-subagent-activity"}'
 ```
 
-Switch back with `herdr-app do layout.switch --name main`, or with `ctrl-shift-l`. Deleting the two copied items removes it. Your own layout is not touched.
+Switch back with `herdr-app do layout.switch '{"name":"main"}'`, or with `ctrl-shift-l`. Deleting the two copied items removes it. Your own layout is not touched.
 
 ## Requirements
 
 - herdr-app 0.1.21. It was tested on that release.
-- Claude Code. Other agents' rows are listed as in `main` and get no second line.
+- Claude Code. Other agents' rows are as in `main` and get no second line.
 - On the machine that runs the agent: a POSIX `sh` with `awk`, `grep` and `tail` (and the usual `wc` and `dirname`). It works over `exec on` for remote machines, so the machine only needs these, not Herdr's app.
 
 ## How it works
@@ -56,7 +57,7 @@ It never reads out or shows a Bash command, an edit's text, written content or a
 
 - It approximates the line Claude Code shows in its own panel. That line is not on disk, so the mod derives a phrase from the last tool call.
 - It depends on Claude Code's undocumented transcript and meta file formats. It was seen to work with Claude Code 2.1.321 to 2.1.345. A format change makes the line disappear or stop updating; the rows themselves stay.
-- It updates only while Herdr reports the window as visible.
+- It updates only while Herdr reports the window as visible, and pauses when Herdr reports it not visible. Tested on stock 0.1.21 with the window on screen and the visibility check in place: the line updated within 4 to 15 seconds.
 - Only Claude Code subagents get the line. Hermes helpers are listed, without it.
 - With the second line, the row is two lines high and its status icon is centred on the two lines, not on the name.
 
@@ -69,7 +70,7 @@ A per-record message from the agent would make the transcript reading unnecessar
 The mod is a frozen copy of the v0.1.21 `sheet-side` sidebar with `agents.js` replaced by the subagent-activity version. `agents.js` is the only substantive change: `main.js` and `spaces.js` differ from v0.1.21 only by the mod-name rename, plus four lines in `main.js` that pass `cx` to `AgentList.rows`; `menus.js` and `sidebar.js` are unchanged. It never updates with Herdr releases, and a later Herdr release can change what the copy relies on. To refresh it:
 
 1. Re-copy `main.js`, `menus.js`, `sidebar.js` and `spaces.js` from the new release's `defaults/mods/sheet-side/`.
-2. Re-apply the subagent activity changes: take `agents.js` from the new release if it has them, else re-apply them to the new `agents.js`: the `ACTIVITY` script and its phrase helpers, the `poll`, `ask`, `forget` and `working` methods of `AgentList`, and the phrase on the row in `subRow`.
+2. Re-apply the subagent activity changes: take `agents.js` from the new release if it has them, else re-apply them to the new `agents.js`: the `ACTIVITY` script and its phrase helpers, the `poll`, `ask`, `forget` and `working` methods of `AgentList`, the phrase on the row in `subRow`, and the tree guide cells (`guideCell`), which stretch to the row's height.
 3. Keep the rename: the two `openOverlay({ mod: ... })` calls in `main.js` and `spaces.js` must name `sheet-side-subagent-activity`.
 4. In `main.js`, keep passing `cx` into `this.agents.rows(t, narrow, cx)` (through `render(cx)` and `agentList(t, narrow, cx)`). Without it, the lookup of the subagents' files never starts, and there are no second lines and no nesting.
 5. Compare `layouts/herdr-subagent-activity.json` with the new release's `main` layout and update `cloned_from`.

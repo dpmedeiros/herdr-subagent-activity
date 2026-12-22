@@ -16,7 +16,7 @@ Left to right, a row (`root`, background `chrome`, no title bar, window buttons 
   - Footer, 32px: a 1px top border, a machine button (this computer or the shown space's machine) and a settings button (`app.settings`).
 - **Work area**, a column: the tab bar (46px, mod `sheet-tabs`), then the sheet with 8px margins left (hidden until the sidebar is hidden) and right, 8px below. The sheet is rounded (radius 11 on all corners, outside `chrome`), has background `background` and a 1px `border` divider. It holds the active tab's panes (1px gap, header 32px from mod `sheet-pane`, focus line 1px `accent`, veil 0.15) and the hidden 368px Files and Changes panel (min 280, max 900).
 
-In the Agents list a row is 30px high: the agent's program icon (15px), its name (and, when grouped by space, its tab detail in dim text), the age of its last status change (`<1m`, `5m`, `2h`, `3d`), a pin button while hovered, and a status mark at the right. A subagent row sits under its agent, indented 28px, with tree lines (`├`, `└`, `│`) drawn as 1.5px `input` borders, the program icon (14px), its name, and a status mark. A working subagent row is at least 26px high (`py` 2) and holds a second line, 11px, `dim` colour, truncated with an ellipsis, with a tooltip of the full phrase. A row without the line is 26px.
+In the Agents list a row is 30px high: the agent's program icon (15px), its name (and, when grouped by space, its tab detail in dim text), the age of its last status change (`<1m`, `5m`, `2h`, `3d`), a pin button while hovered, and a status mark at the right. A subagent row sits under its agent, indented 28px, with tree lines (`├`, `└`, `│`) drawn as 1.5px `input` borders, the program icon (14px), its name, and a status mark. A working subagent row is at least 26px high and holds a second line, 11px, `dim` colour, truncated with an ellipsis, with a tooltip of the full phrase; 2px of padding above the name and below the phrase is on the text column, not on the row, so the tree lines of two rows meet. A row without the line is 26px.
 
 ## How it behaves
 
@@ -35,7 +35,7 @@ The second line:
 
 - It shows only on a subagent row whose status is working. Idle, done and blocked rows have none.
 - The phrase comes from the subagent's latest complete tool call: Read, Edit and Write give `Reading`, `Editing` or `Writing` plus the file's base name; Bash gives its `description`, or "Running a command"; Agent and Task give their `description`; Grep gives `Searching for <pattern>`; Glob gives `Finding <pattern>`; any other tool, or one with nothing to show, gives `Using <Tool>`. Newlines become spaces, control characters are removed, and the text is cut at 120 characters.
-- It is looked up every 4 seconds while the window is visible, so it lags the subagent by up to about 4 seconds. A look that finds nothing or fails leaves the line as it was. When the subagent's meta file says it finished, the line is removed.
+- It is looked up every 4 seconds while the window is visible, so it lags the subagent by a few seconds (4 to 15 seconds were seen on stock 0.1.21). A look that finds nothing or fails leaves the line as it was. When the subagent's meta file says it finished, the line is removed.
 
 Clicks:
 
@@ -90,7 +90,8 @@ The activity feature, all in `agents.js`:
 - `AgentList.poll`: `cx.timer.every(4000)`; returns at once unless `window()?.visible`; builds, per machine, the working subagents whose stem is known; one `ask` per machine at a time.
 - `AgentList.ask`: `exec("sh", ["-c", ACTIVITY, "sh", ...stems], { on: machine, timeout: 8000 })`, applies the phrases, and calls `cx.notify()` only when a phrase changed.
 - `AgentList.forget`: drops a phrase whose record is gone, and the meta of a terminal that is gone.
-- `AgentList.subRow`: the second line.
+- `AgentList.subRow`: the second line. The row is `h(26)` without a phrase and `min_h(26)` with one, with no vertical padding of its own; the column holding the name and the phrase has `py(2)`.
+- `guideCell`: one 9px wide tree guide cell (4px margin right), as high as the row (`self_stretch`, no pixel heights or offsets). A `│` is a 1.5px `input` left border over the whole cell. An elbow is a column of two `flex_1` halves: the top half has the left border, a 1.5px bottom border (the arm, at the row's middle) and `rounded_bl(6)`; the bottom half has the left border for a `├` and nothing for a `└`. A blank cell draws nothing.
 
 `herdr` functions and commands called: `agents`, `terminals`, `panes`, `focused`, `spaces`, `machines`, `layout`, `layoutOptions`, `shared`, `setShared`, `setAgentOrder`, `theme`, `updates`, `window`, `keys`, `props`, `checking`, `openOverlay`, `run` (`pane.focus`, `terminal.peek`, `space.new`, `app.palette`, `app.settings`, `layout.resize`, `layout.hide`, `layout.show`, `mod.open`), `hc` (`hc label <address> herdr.pinned=1`), `exec` (with `on` and `timeout`). Timers: `cx.timer.every(4000)` for the activity look, `cx.timer.every(30000)` to redraw ages, `cx.timer.after(4000)` for pin feedback. Stored in `localStorage`: `helpers.folded`, `idle.open`, `agents.changed`.
 
@@ -107,7 +108,7 @@ Art: none of its own. Icons come from `mods/workspace-chrome/` and `frame/welcom
 - The line is an approximation of Claude Code's own panel line, which is not on disk. It depends on Claude Code's undocumented transcript (`subagents/agent-<id>.jsonl`) and meta files, seen stable across Claude Code 2.1.321 to 2.1.345. If the formats change, the lines go away and the rows stay.
 - It never prints a Bash command, an edit's text, written content or an agent's prompt. A fresh build must keep that: print only the tool name and the three fields.
 - Only the last 512 KB of a transcript is read. A tool call older than that, in a transcript with many large results, shows no line.
-- Only Claude Code subagents get the line. The line is only looked up while the window is visible, and up to about 4 seconds late.
+- Only Claude Code subagents get the line. The line is only looked up while the window is visible, and a few seconds late (4 to 15 seconds were seen).
 - The transcript lookup finds files by subagent id, not by the session the process reports, because the id can change during the process's life. The meta file name is `agent-<id>.meta.json` in a `subagents/` folder under `~/.claude*/projects/`; a Claude Code that keeps these elsewhere gets no lines.
 - The machine running the agent needs a POSIX `sh` with `awk`, `grep`, `tail`, `wc` and `dirname`. A machine without them shows no line.
 - `main.js` must pass `cx` through `render(cx)` and `agentList(t, narrow, cx)` to `this.agents.rows(t, narrow, cx)`. Stock v0.1.21 calls `rows(t, narrow)` without it, and then the lookup of the subagents' files never starts: no second lines and no nesting.
@@ -119,9 +120,9 @@ Art: none of its own. Icons come from `mods/workspace-chrome/` and `frame/welcom
 - `herdr-app check mods/sheet-side-subagent-activity` passes (with `HERDR_APP_HOME` set to a scratch folder).
 - `layouts/herdr-subagent-activity.json` parses as JSON, names `sheet-side-subagent-activity` in exactly four blocks (`sidebar-top`, `spaces`, `agents`, `sidebar-footer`) and names no `sheet-side` mod.
 - `agents.js` is the subagent-activity version; `menus.js` and `sidebar.js` are the v0.1.21 `sheet-side` files unchanged; `main.js` and `spaces.js` differ from them only by the two `openOverlay` mod names (and the four `cx` lines in `main.js`).
-- `herdr-app do layout.switch --name herdr-subagent-activity` shows the layout, titled "Herdr + subagent activity" in Settings, with the four options of `main`.
+- After `mkdir -p ~/.config/herdr-app/mods ~/.config/herdr-app/layouts` and copying the mod folder and the layout file in, `herdr-app do layout.switch '{"name":"herdr-subagent-activity"}'` shows the layout, titled "Herdr + subagent activity" in Settings, with the four options of `main`.
 - With a Claude Code session in a space, a subagent that is working shows a second line within a few polls (4 seconds each) of its first tool call. It changes as the subagent's tool calls change and disappears when the subagent finishes or goes idle.
 - For a Bash call with a `description`, the line is the description and the command text appears nowhere in the window. For a Read call it is `Reading <file name>` with no directory.
 - A subagent in a space on another machine (`exec` with `on`) gets the line too.
-- While Herdr reports the window as not visible, no lookup runs; when it is visible again they resume.
+- While Herdr reports the window as not visible, no lookup runs; when it is visible again they resume. Tested on stock 0.1.21 with the window on screen: the line updated within 4 to 15 seconds.
 - `bun test` passes.
