@@ -1,0 +1,7 @@
+{
+  "name": "herdr-subagent-activity",
+  "private": true,
+  "scripts": {
+    "test": "bun test tests"
+  }
+}

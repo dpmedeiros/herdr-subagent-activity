@@ -1,0 +1,87 @@
+# Herdr + subagent activity
+
+A layout and a sidebar mod for [Herdr](https://herdr.dev) that show what each working Claude Code subagent is doing. In the Agents list, a subagent row that is working gets a dim second line with its latest tool call, for example "Reading main.js".
+
+![Herdr + subagent activity](preview.png)
+
+This is a derivative of Herdr's shipped `main` layout and its `sheet-side` sidebar mod. It is not an official Herdr project. The only visible difference from `main` is the second line on working Claude Code subagent rows in the side panel. See [NOTICE](NOTICE) for what it is derived from and what was changed.
+
+- Layout: `herdr-subagent-activity` (shown as "Herdr + subagent activity" in Settings).
+- Mod: `sheet-side-subagent-activity`.
+
+## What you see
+
+The window is the `main` layout: the sidebar with Spaces and Agents on the left, tabs on top, the active tab's panes, and Files and Changes beside the panes when open. Agents are listed as in `main`, and the subagents an agent runs inside its own process are listed under it.
+
+A subagent row has its name on the first line. While the subagent is working, a second line in dim text shows its latest tool call:
+
+- `Reading main.js`, `Editing main.js`, `Writing main.js`: the tool's file name, never its path or contents.
+- A Bash call shows its `description` field, or "Running a command" when it has none. An Agent call shows its `description`.
+- `Searching for <pattern>` for Grep and `Finding <pattern>` for Glob.
+- `Using <Tool>` for any other tool.
+
+The line is cut to 120 characters, and hovering it shows the full phrase. It is hidden when the subagent is idle or done.
+
+## Install
+
+Copy the mod folder and the layout file into your Herdr home, then check the mod and switch to the layout:
+
+```sh
+cp -R mods/sheet-side-subagent-activity ~/.config/herdr-app/mods/
+cp layouts/herdr-subagent-activity.json ~/.config/herdr-app/layouts/
+herdr-app check ~/.config/herdr-app/mods/sheet-side-subagent-activity
+herdr-app do layout.switch --name herdr-subagent-activity
+```
+
+Switch back with `herdr-app do layout.switch --name main`, or with `ctrl-shift-l`. Deleting the two copied items removes it. Your own layout is not touched.
+
+## Requirements
+
+- herdr-app 0.1.21. It was tested on that release.
+- Claude Code. Other agents' rows are listed as in `main` and get no second line.
+- On the machine that runs the agent: a POSIX `sh` with `awk`, `grep` and `tail` (and the usual `wc` and `dirname`). It works over `exec on` for remote machines, so the machine only needs these, not Herdr's app.
+
+## How it works
+
+Claude Code writes each subagent's transcript to `~/.claude*/projects/*/*/subagents/agent-<id>.jsonl`, next to an `agent-<id>.meta.json`. The mod:
+
+1. Finds the files of each Claude Code subagent record by its id, once, with one `sh` run on the machine of the agent. The meta file also gives the parent subagent and the name.
+2. Every 4 seconds, while Herdr reports the window as visible, runs one batched `sh` on each machine (8 second timeout, one run at a time per machine) for all of that machine's working subagents.
+3. For each subagent, reads only the last 512 KB of its transcript and finds the last complete assistant tool call in it. A subagent whose meta file says `"finished": true` loses its line.
+4. Prints only the tool name and the call's `file_path`, `description` and `pattern`. The mod turns them into the phrase.
+
+It never reads out or shows a Bash command, an edit's text, written content or an agent's prompt. A line that is still being written, or that the 512 KB window cut in half, is ignored.
+
+## Limits
+
+- It approximates the line Claude Code shows in its own panel. That line is not on disk, so the mod derives a phrase from the last tool call.
+- It depends on Claude Code's undocumented transcript and meta file formats. It was seen to work with Claude Code 2.1.321 to 2.1.345. A format change makes the line disappear or stop updating; the rows themselves stay.
+- It updates only while Herdr reports the window as visible.
+- Only Claude Code subagents get the line. Hermes helpers are listed, without it.
+- With the second line, the row is two lines high and its status icon is centred on the two lines, not on the name.
+
+## Upstream
+
+A per-record message from the agent would make the transcript reading unnecessary: issue [herdrdev/herdr-app#2130](https://github.com/herdrdev/herdr-app/issues/2130) asks for it.
+
+## Maintenance
+
+The mod is a frozen copy of the v0.1.21 `sheet-side` sidebar with `agents.js` replaced by the subagent-activity version. `agents.js` is the only substantive change: `main.js` and `spaces.js` differ from v0.1.21 only by the mod-name rename, plus four lines in `main.js` that pass `cx` to `AgentList.rows`; `menus.js` and `sidebar.js` are unchanged. It never updates with Herdr releases, and a later Herdr release can change what the copy relies on. To refresh it:
+
+1. Re-copy `main.js`, `menus.js`, `sidebar.js` and `spaces.js` from the new release's `defaults/mods/sheet-side/`.
+2. Re-apply the subagent activity changes: take `agents.js` from the new release if it has them, else re-apply them to the new `agents.js`: the `ACTIVITY` script and its phrase helpers, the `poll`, `ask`, `forget` and `working` methods of `AgentList`, and the phrase on the row in `subRow`.
+3. Keep the rename: the two `openOverlay({ mod: ... })` calls in `main.js` and `spaces.js` must name `sheet-side-subagent-activity`.
+4. In `main.js`, keep passing `cx` into `this.agents.rows(t, narrow, cx)` (through `render(cx)` and `agentList(t, narrow, cx)`). Without it, the lookup of the subagents' files never starts, and there are no second lines and no nesting.
+5. Compare `layouts/herdr-subagent-activity.json` with the new release's `main` layout and update `cloned_from`.
+
+See [NOTICE](NOTICE) for the provenance of `agents.js`.
+
+## Tests
+
+```sh
+bun test
+```
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

@@ -1,0 +1,52 @@
+herdr-subagent-activity
+
+This is not an official Herdr project. It is not made, endorsed or supported by
+the Herdr maintainers.
+
+Origin
+
+This work is derived from files in herdrdev/herdr-app
+(https://github.com/herdrdev/herdr-app), which is licensed under the Apache
+License, Version 2.0:
+
+  - the `sheet-side` mod (defaults/mods/sheet-side/), and
+  - the `main` layout (defaults/layouts/main.json).
+
+The upstream LICENSE file is the unfilled Apache-2.0 text and names no
+copyright holder. The upstream Cargo.toml declares `license = "Apache-2.0"`.
+The copy of LICENSE in this repository is that file, unchanged.
+
+Base revision
+
+The mod is the `sheet-side` mod of the released herdr-app v0.1.21 with one file,
+agents.js, replaced by the version from herdr-app commit 340199c, on the branch
+`feat-helper-live-activity` of https://github.com/dpmedeiros/herdr-app. That
+commit is built on unreleased subagent-row work (pull request
+herdrdev/herdr-app#1913). menus.js and sidebar.js are the v0.1.21 files
+unchanged. The layout is the `main` layout of v0.1.21.
+
+Modifications
+
+Compared with the `sheet-side` mod and `main` layout as released in v0.1.21:
+
+  - agents.js is replaced. It shows a row for each Claude Code subagent that
+    runs inside its agent's process, nested under its parent, using the helper
+    meta lookup by subagent id. A working Claude Code subagent row gets a dim
+    second line with its latest tool call, read from the subagent's transcript.
+    This is the only substantive change.
+  - main.js and spaces.js differ from v0.1.21 only by the rename: the
+    `openOverlay` call that names the mod itself (main.js line 74, spaces.js
+    line 353) uses `sheet-side-subagent-activity`.
+  - main.js also passes `cx` on to the agent list (`render(cx)`,
+    `agentList(t, narrow, cx)` and `this.agents.rows(t, narrow, cx)`, four
+    lines), which the new agents.js needs to look up the subagents' files. This
+    is the same change as in commit dc5eb07 of the herdr-app branch.
+  - The mod folder is renamed from `sheet-side` to `sheet-side-subagent-activity`.
+    mod.json does not carry a `cloned_from` block.
+  - The layout is renamed from `main` to `herdr-subagent-activity`, has the
+    root title "Herdr + subagent activity", and its four sidebar blocks name
+    the renamed mod. Everything else in the layout is unchanged.
+
+Anything else in this repository (README.md, RECIPE.md, tests) is original to
+this repository and is licensed under the Apache License, Version 2.0, as
+LICENSE says.
