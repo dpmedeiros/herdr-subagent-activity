@@ -79,7 +79,11 @@ It never reads out or shows a Bash command, an edit's text, written content or a
 
 ## Upstream
 
-A per-record message from the agent would make the transcript reading unnecessary: issue [herdrdev/herdr-app#2130](https://github.com/herdrdev/herdr-app/issues/2130) asks for it.
+Three open items in Herdr would together make this layout unnecessary:
+
+- [herdrdev/herdr-app#1913](https://github.com/herdrdev/herdr-app/pull/1913) adds rows to the stock sidebar for the subagents an agent runs in its own process, nested under their parent ([#627](https://github.com/herdrdev/herdr-app/issues/627) tracks this). The PR conflicts with `master`; [Inthuson/herdr-app#1](https://github.com/Inthuson/herdr-app/pull/1) merges `master` into its branch.
+- [herdrdev/herdr-app#2068](https://github.com/herdrdev/herdr-app/issues/2068): in #1913, a row keeps the subagent's raw id and is not nested after the Claude Code session id changes.
+- [herdrdev/herdr-app#2130](https://github.com/herdrdev/herdr-app/issues/2130) asks for a live message on each subagent record. With it, a sidebar could show the activity line without reading transcripts. The stock sidebar would also need to draw it.
 
 ## Maintenance
 
