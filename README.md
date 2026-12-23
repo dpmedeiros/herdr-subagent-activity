@@ -24,7 +24,23 @@ The line is cut to 120 characters, and hovering it shows the full phrase. It is 
 
 ## Install
 
-Copy the mod folder and the layout file into your Herdr home, then check the mod and switch to the layout. The `mkdir` matters on a home that Herdr has not started in yet: without it, `cp -R` can copy the folder's contents into a new `mods` instead of the folder itself.
+On Linux or macOS, clone the repository and run the install script:
+
+```sh
+git clone https://github.com/dpmedeiros/herdr-subagent-activity.git
+cd herdr-subagent-activity
+./install.sh
+```
+
+The script checks the mod with `herdr-app check`, copies the mod folder and the layout file into your Herdr home, and switches to the layout. The Herdr home is `$HERDR_APP_HOME` when it is set, else `~/.config/herdr-app`. If no Herdr window is open, the files are still installed and the script tells you how to switch later.
+
+To update, run `git pull` and then `./install.sh --force`. Without `--force`, the script stops when an installed copy differs from the repository. With it, the copies are replaced, so edits you made to the installed copy are lost. The old copies are kept in a `.install-backup.*` folder in the Herdr home until the update is done. If the update stops half way, that folder is kept and the script names it.
+
+To uninstall, run `./install.sh --uninstall`. It removes the mod, the layout and the layout's saved clicks, and nothing else. If Herdr is showing the layout, the script switches to `main` first; if it cannot, it stops and asks you to switch in Herdr yourself.
+
+To go back to `main` without uninstalling, run `herdr-app do layout.switch '{"name":"main"}'` or press `ctrl-shift-l`. Your own layouts are not touched.
+
+To install by hand instead, run these from the repository folder. The `mkdir` matters on a home that Herdr has not started in yet: without it, `cp -R` can copy the folder's contents into a new `mods` instead of the folder itself.
 
 ```sh
 mkdir -p ~/.config/herdr-app/mods ~/.config/herdr-app/layouts
@@ -34,7 +50,7 @@ herdr-app check ~/.config/herdr-app/mods/sheet-side-subagent-activity
 herdr-app do layout.switch '{"name":"herdr-subagent-activity"}'
 ```
 
-Switch back with `herdr-app do layout.switch '{"name":"main"}'`, or with `ctrl-shift-l`. Deleting the two copied items removes it. Your own layout is not touched.
+Deleting the two copied items removes it.
 
 ## Requirements
 
