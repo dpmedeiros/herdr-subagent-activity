@@ -4,7 +4,7 @@ A layout and a sidebar mod for [Herdr](https://herdr.dev) that show what each wo
 
 ![The Herdr side panel with a dim activity line under each working Claude Code subagent](preview.png)
 
-This is a derivative of Herdr's shipped `main` layout and its `sheet-side` sidebar mod. It is not an official Herdr project. The only visible difference from `main` is the second line on working Claude Code subagent rows in the side panel. See [NOTICE](NOTICE) for what it is derived from and what was changed.
+This is a derivative of Herdr's shipped `main` layout and its `sheet-side` sidebar mod. It is not an official Herdr project. It adds subagent activity and keyboard navigation between the sidebar lists. See [NOTICE](NOTICE) for what it is derived from and what was changed.
 
 - Layout: `herdr-subagent-activity` (shown as "Herdr + subagent activity" in Settings).
 - Mod: `sheet-side-subagent-activity`.
@@ -21,6 +21,18 @@ A subagent row has its name on the first line. While the subagent is working, a 
 - `Using <Tool>` for any other tool.
 
 The line is cut to 120 characters, and hovering it shows the full phrase. It is hidden when the subagent is idle or done.
+
+## Navigate the sidebar
+
+With Herdr’s directional pane shortcuts, press **Alt-H** from a terminal at the left edge of the work area to return to the last sidebar list you used. An accent line marks the focused list, even when the sidebar is folded to a rail.
+
+- **Alt-J** moves from Spaces to Agents.
+- **Alt-K** moves from Agents to Spaces.
+- **Alt-L** returns to the work area.
+
+These shortcuts move focus between lists. Clicking a row still opens the corresponding space or agent. If another terminal is immediately to your left, **Alt-H** moves there first.
+
+The installer leaves `keys.json` alone. To use these shortcuts, the `global` section needs `alt-h`, `alt-j`, `alt-k` and `alt-l` bound to `pane.go:left`, `pane.go:down`, `pane.go:up` and `pane.go:right`, respectively.
 
 ## Install
 
@@ -87,13 +99,14 @@ Three open items in Herdr would together make this layout unnecessary:
 
 ## Maintenance
 
-The mod is a frozen copy of the v0.1.21 `sheet-side` sidebar with `agents.js` replaced by the subagent-activity version. `agents.js` is the only substantive change: `main.js` and `spaces.js` differ from v0.1.21 only by the mod-name rename, plus four lines in `main.js` that pass `cx` to `AgentList.rows`; `menus.js` and `sidebar.js` are unchanged. It never updates with Herdr releases, and a later Herdr release can change what the copy relies on. To refresh it:
+The mod is a copy of the v0.1.21 `sheet-side` sidebar with subagent activity in `agents.js` and focus navigation in `main.js` and `mod.json`. It never updates with Herdr releases, and a later Herdr release can change what the copy relies on. To refresh it:
 
 1. Re-copy `main.js`, `menus.js`, `sidebar.js` and `spaces.js` from the new release's `defaults/mods/sheet-side/`.
 2. Re-apply the subagent activity changes: take `agents.js` from the new release if it has them, else re-apply them to the new `agents.js`: the `ACTIVITY` script and its phrase helpers, the `poll`, `ask`, `forget` and `working` methods of `AgentList`, the phrase on the row in `subRow`, and the tree guide cells (`guideCell`), which stretch to the row's height.
 3. Keep the rename: the two `openOverlay({ mod: ... })` calls in `main.js` and `spaces.js` must name `sheet-side-subagent-activity`.
 4. In `main.js`, keep passing `cx` into `this.agents.rows(t, narrow, cx)` (through `render(cx)` and `agentList(t, narrow, cx)`). Without it, the lookup of the subagents' files never starts, and there are no second lines and no nesting.
-5. Compare `layouts/herdr-subagent-activity.json` with the new release's `main` layout and update `cloned_from`.
+5. Keep `"focusable": true` in `mod.json` and preserve the focus listener, list focus indicator and navigation handlers in `main.js`.
+6. Compare `layouts/herdr-subagent-activity.json` with the new release's `main` layout and update `cloned_from`.
 
 See [NOTICE](NOTICE) for the provenance of `agents.js`.
 

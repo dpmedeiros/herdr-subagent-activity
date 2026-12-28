@@ -1,23 +1,75 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { agents, checking, keys, layout, nextCommand, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
+
+// These copies share one module. A row click can jump straight to a terminal,
+// leaving Herdr's pane history on the other list until the next sidebar entry.
+let clickedList;
 
 export default class SheetSide extends View {
   init(_props, cx) {
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
+    this.handle = cx.focus_handle();
     const persist = !checking();
+    if (persist) {
+      cx.spawn(async cx => {
+        for (;;) {
+          if (await nextCommand() === "focus") {
+            this.takeFocus();
+            cx.notify();
+          }
+        }
+      });
+    }
     if (this.part === "spaces") {
       this.spaces = new SpaceList(cx, persist);
       this.scroll = ScrollHandle.new();
     } else if (this.part === "agents") {
       this.agents = new AgentList(cx, persist);
     }
+  }
+
+  takeFocus() {
+    // Focusability applies to every copy, including the two strips outside the lists.
+    if (this.part === "top" || this.part === "foot") {
+      run("pane.go", { direction: this.part === "top" ? "down" : "up" });
+      return;
+    }
+    const target = clickedList;
+    clickedList = undefined;
+    this.handle.focus();
+    if (target && target !== this.part) {
+      run("pane.go", { direction: target === "agents" ? "down" : "up" });
+    }
+  }
+
+  navigable(list, t) {
+    return list.track_focus(this.handle).border_l(2).border_color("#00000000").focus(s => s.border_color(t.accent))
+      .on_mouse_down("left", () => { clickedList = this.part; })
+      .on_key_down((e, cx) => {
+        if (!["alt-j", "alt-k", "alt-l"].includes(e.keystroke)) {
+          return;
+        }
+        cx.stop_propagation();
+        clickedList = undefined;
+        let direction;
+        if (e.keystroke === "alt-j" && this.spaces) {
+          direction = "down";
+        } else if (e.keystroke === "alt-k" && this.agents) {
+          direction = "up";
+        } else if (e.keystroke === "alt-l") {
+          direction = "right";
+        } else {
+          return;
+        }
+        run("pane.go", { direction });
+      });
   }
 
   button(t, id, glyph, label, action) {
@@ -157,8 +209,8 @@ export default class SheetSide extends View {
     switch (this.part) {
       case "top": return this.top(t, narrow, window()?.platform === "macos", width);
       case "foot": return this.footer(t, narrow);
-      case "agents": return this.agents ? this.agentList(t, narrow, cx) : div().size_full();
-      default: return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width) : div().size_full();
+      case "agents": return this.navigable(this.agentList(t, narrow, cx), t);
+      default: return this.navigable(this.spaceList(t, narrow, window()?.platform === "macos", width), t);
     }
   }
 }

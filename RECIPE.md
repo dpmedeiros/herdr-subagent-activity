@@ -37,6 +37,8 @@ The second line:
 - The phrase comes from the subagent's latest complete tool call: Read, Edit and Write give `Reading`, `Editing` or `Writing` plus the file's base name; Bash gives its `description`, or "Running a command"; Agent and Task give their `description`; Grep gives `Searching for <pattern>`; Glob gives `Finding <pattern>`; any other tool, or one with nothing to show, gives `Using <Tool>`. Newlines become spaces, control characters are removed, and the text is cut at 120 characters.
 - It is looked up every 4 seconds while the window is visible, so it lags the subagent by a few seconds (4 to 15 seconds were seen on stock 0.1.21). A look that finds nothing or fails leaves the line as it was. When the subagent's meta file says it finished, the line is removed.
 
+Keyboard navigation uses Herdr’s global `pane.go` bindings. Alt-H from the leftmost terminal returns to the last sidebar list used. Alt-J moves down to Agents, Alt-K moves up to Spaces and Alt-L returns to the work area. A 2px accent line marks the focused list. If the header or footer receives a `focus` command, it passes focus to the adjacent list.
+
 Clicks:
 
 - Agent row: `pane.focus {pane}`. Its icon, when it has subagents, folds or unfolds them (kept per agent). The fold button at the right does the same. A subagent that needs you keeps its agent unfolded.
@@ -73,7 +75,7 @@ root (row)
 
 Shipped mods used: `sheet-tabs`, `sheet-pane`, `files`, `changes`, `agents` (sort popup), `workspace-chrome` (icons), `machine-add`.
 
-Mod `mods/sheet-side-subagent-activity/`, the `sheet-side` mod of Herdr v0.1.21 with only `agents.js` replaced by the subagent-activity version (herdr-app fork commit 340199c, see NOTICE). `agents.js` is the only substantive change; `main.js` and `spaces.js` differ from stock only by the mod-name rename (and `main.js` passes `cx` to `rows`, below). `mod.json` is `{ "place": "none" }`. One class, `SheetSide` in `main.js`, draws the part named by `props().part` (`top`, `spaces`, `agents`, `foot`) or, when `props().menu` is set, a popup. Files:
+Mod `mods/sheet-side-subagent-activity/`, the `sheet-side` mod of Herdr v0.1.21 with subagent activity in `agents.js` (herdr-app fork commit 340199c, see NOTICE) and keyboard navigation in `main.js`. `mod.json` is `{ "place": "none", "focusable": true }`. One class, `SheetSide` in `main.js`, draws the part named by `props().part` (`top`, `spaces`, `agents`, `foot`) or, when `props().menu` is set, a popup. Files:
 
 - `main.js`: the view; the top, headings, footer and Agents block; the machines menu, opened with `openOverlay({ mod: "sheet-side-subagent-activity", kind: "popup" })`; it passes `cx` to `AgentList.rows`.
 - `agents.js`: `AgentList`, the agent and subagent rows, grouping, pins, folds, the meta lookup and the activity lookup. This is the only file with the second line.
@@ -93,7 +95,7 @@ The activity feature, all in `agents.js`:
 - `AgentList.subRow`: the second line. The row is `h(26)` without a phrase and `min_h(26)` with one, with no vertical padding of its own; the column holding the name and the phrase has `py(2)`.
 - `guideCell`: one 9px wide tree guide cell (4px margin right), as high as the row (`self_stretch`, no pixel heights or offsets). A `│` is a 1.5px `input` left border over the whole cell. An elbow is a column of two `flex_1` halves: the top half has the left border, a 1.5px bottom border (the arm, at the row's middle) and `rounded_bl(6)`; the bottom half has the left border for a `├` and nothing for a `└`. A blank cell draws nothing.
 
-`herdr` functions and commands called: `agents`, `terminals`, `panes`, `focused`, `spaces`, `machines`, `layout`, `layoutOptions`, `shared`, `setShared`, `setAgentOrder`, `theme`, `updates`, `window`, `keys`, `props`, `checking`, `openOverlay`, `run` (`pane.focus`, `terminal.peek`, `space.new`, `app.palette`, `app.settings`, `layout.resize`, `layout.hide`, `layout.show`, `mod.open`), `hc` (`hc label <address> herdr.pinned=1`), `exec` (with `on` and `timeout`). Timers: `cx.timer.every(4000)` for the activity look, `cx.timer.every(30000)` to redraw ages, `cx.timer.after(4000)` for pin feedback. Stored in `localStorage`: `helpers.folded`, `idle.open`, `agents.changed`.
+`herdr` functions and commands called: `agents`, `terminals`, `panes`, `focused`, `spaces`, `machines`, `layout`, `layoutOptions`, `shared`, `setShared`, `setAgentOrder`, `theme`, `updates`, `window`, `keys`, `props`, `checking`, `nextCommand`, `openOverlay`, `run` (`pane.go`, `pane.focus`, `terminal.peek`, `space.new`, `app.palette`, `app.settings`, `layout.resize`, `layout.hide`, `layout.show`, `mod.open`), `hc` (`hc label <address> herdr.pinned=1`), `exec` (with `on` and `timeout`). Timers: `cx.timer.every(4000)` for the activity look, `cx.timer.every(30000)` to redraw ages, `cx.timer.after(4000)` for pin feedback. Stored in `localStorage`: `helpers.folded`, `idle.open`, `agents.changed`.
 
 Programs run, on the machine that runs the agent: `sh -c`, with `grep`, `dirname`, `wc`, `tail` and `awk` (`LC_ALL=C`). No network access.
 
@@ -119,7 +121,7 @@ Art: none of its own. Icons come from `mods/workspace-chrome/` and `frame/welcom
 
 - `herdr-app check mods/sheet-side-subagent-activity` passes (with `HERDR_APP_HOME` set to a scratch folder).
 - `layouts/herdr-subagent-activity.json` parses as JSON, names `sheet-side-subagent-activity` in exactly four blocks (`sidebar-top`, `spaces`, `agents`, `sidebar-footer`) and names no `sheet-side` mod.
-- `agents.js` is the subagent-activity version; `menus.js` and `sidebar.js` are the v0.1.21 `sheet-side` files unchanged; `main.js` and `spaces.js` differ from them only by the two `openOverlay` mod names (and the four `cx` lines in `main.js`).
+- `agents.js` is the subagent-activity version; `menus.js` and `sidebar.js` are the v0.1.21 `sheet-side` files unchanged; `main.js` and `spaces.js` name the renamed mod in `openOverlay`. Keep the `cx` forwarding and focus navigation in `main.js` and the `focusable` flag in `mod.json`.
 - After `mkdir -p ~/.config/herdr-app/mods ~/.config/herdr-app/layouts` and copying the mod folder and the layout file in, `herdr-app do layout.switch '{"name":"herdr-subagent-activity"}'` shows the layout, titled "Herdr + subagent activity" in Settings, with the four options of `main`.
 - With a Claude Code session in a space, a subagent that is working shows a second line within a few polls (4 seconds each) of its first tool call. It changes as the subagent's tool calls change and disappears when the subagent finishes or goes idle.
 - For a Bash call with a `description`, the line is the description and the command text appears nowhere in the window. For a Read call it is `Reading <file name>` with no directory.
