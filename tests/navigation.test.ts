@@ -2,23 +2,49 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import manifest from "../mods/sheet-side-subagent-activity/mod.json";
 import layout from "../layouts/herdr-subagent-activity.json";
+import { THEME } from "./helper-activity";
 
-const source = readFileSync(new URL("../mods/sheet-side-subagent-activity/main.js", import.meta.url), "utf8")
-  .replace(/^import [^;]+;\n/gm, "").replace("export default class", "return class");
+const source = ["sidebar", "spaces", "agents", "main"].map(file =>
+  readFileSync(new URL(`../mods/sheet-side-subagent-activity/${file}.js`, import.meta.url), "utf8")
+    .replace(/^import [^;]+;\n/gm, "").replace("export default class", "return class").replace(/^export /gm, "")
+).join("\n");
 
 type Handle = { focus(): void; is_focused(): boolean };
 type Handler = (event: object, cx: object) => void;
+type Paint = Record<string, unknown>;
+type Hooks = {
+  id?: string; handle?: Handle; key?: Handler; left?: Handler; up?: Handler; click?: Handler;
+  children: Hooks[]; paint: Paint; focusPaint?: Paint; scroll?: Scroll;
+};
 
-// Keep the focus and key hooks registered on each rendered element. Styling is inert.
+class Scroll {
+  index?: number;
+  static new() { return new Scroll(); }
+  scroll_to_item(index: number) { this.index = index; }
+}
+
+// Keep the elements attached to the rendered tree, their event handlers and visible styles.
 function element() {
-  const hooks: { handle?: Handle; key?: Handler; left?: Handler } = {};
+  const hooks: Hooks = { children: [], paint: {} };
   const el: any = new Proxy(hooks, {
     get(target, method) {
       if (method === "hooks") return target;
       return (...args: any[]) => {
+        if (method === "id") target.id = args[0];
+        if (method === "child" && args[0]?.hooks) target.children.push(args[0].hooks);
+        if (method === "children") target.children.push(...args[0].map((child: any) => child.hooks));
+        if (/^(bg|border.*|text_color|opacity)$/.test(String(method))) target.paint[String(method)] = args[0];
+        if (method === "focus") {
+          const style = element();
+          args[0](style);
+          target.focusPaint = style.hooks.paint;
+        }
         if (method === "track_focus") target.handle = args[0];
+        if (method === "track_scroll") target.scroll = args[0];
         if (method === "on_key_down") target.key = args[0];
         if (method === "on_mouse_down" && args[0] === "left") hooks.left = args[1];
+        if (method === "on_mouse_up" && args[0] === "left") hooks.up = args[1];
+        if (method === "on_click") hooks.click = args[0];
         if (method === "when" && args[0]) args[1](el);
         return el;
       };
@@ -27,23 +53,53 @@ function element() {
   return el;
 }
 
-class EmptyList {
-  activeAt = -1;
-  rows() { return []; }
+function tree(node: Hooks): Hooks[] {
+  return [node, ...node.children.flatMap(tree)];
 }
 
+// GPUI applies the declared focus style at paint time, even when it reuses an earlier render.
+function visiblePaint(node: Hooks): Paint {
+  return node.handle?.is_focused() ? { ...node.paint, ...node.focusPaint } : node.paint;
+}
+
+type Terminal = {
+  address: string; status: string; parent?: string; pane?: string; space?: string; records?: Record<string, object>;
+};
+type Model = {
+  spaces?: string[]; terminals?: Terminal[]; rail?: boolean; foldedMachines?: string[]; focusedAgent?: string;
+  sort?: "grouped";
+};
+
 // Herdr shares module code, but each copy has its own props and command queue.
-function sidebarModule() {
+function sidebarModule(model: Model = {}) {
   let current: string;
   const listeners = new Map<string, (command: string) => void>();
   let focused: Handle | undefined;
   const runs: unknown[][] = [];
+  const stored = new Map([["machines.folded", JSON.stringify(model.foldedMachines ?? [])]]);
+  const program = { name: "Agent", key: "agent", agent: true };
+  function agents() {
+    return (model.terminals ?? []).filter(t => t.pane).map((t, seq) => ({
+      ...t, program, seq, space: t.space ?? "s1", space_name: t.space ?? "Project", tab: "tab-" + t.address,
+      title: t.address, focused: t.address === model.focusedAgent,
+    }));
+  }
   const globals = {
-    View: class {}, AgentList: EmptyList, SpaceList: EmptyList, ScrollHandle: { new: () => ({}) },
-    theme: () => ({}), layout: () => layout, SIDEBAR: { id: "sidebar" }, findNode: () => layout.children[0],
-    expanded: () => true, groupedBySpace: () => false,
-    window: () => ({ platform: "linux", visible: true, active: true }), agents: () => [], spaces: () => [],
-    div: element, h_flex: element, v_flex: element, icon: element, checking: () => false, props: () => ({ part: current }),
+    View: class {}, ScrollHandle: Scroll, theme: () => ({ ...THEME, accent: "ACCENT" }),
+    layout: () => model.rail ? { id: "sidebar", size: { px: 44 } } : layout,
+    window: () => ({ platform: "linux", visible: true, active: true }),
+    agents, focused: () => ({ agent: agents().find(a => a.focused)?.address }),
+    terminals: () => (model.terminals ?? []).map(t => ({ ...t, program, state: "live" })),
+    panes: () => agents().map(a => ({ ...a, terminal: a.address })),
+    spaces: () => (model.spaces ?? []).map(id => ({
+      id, name: id, active: id === "s1", tabs: [], machine: id.includes("/") ? id.split("/")[0] : null,
+    })),
+    machines: () => [], hc: async () => ({ code: 1 }),
+    shared: (key: string) => key === "agents.sort" ? model.sort : null,
+    setShared() {}, setAgentOrder() {}, layoutOptions: () => ({}),
+    localStorage: { getItem: (k: string) => stored.get(k), setItem: (k: string, v: string) => stored.set(k, v) },
+    div: element, h_flex: element, v_flex: element, icon: element, svg: element, image: element,
+    checking: () => false, props: () => ({ part: current }),
     nextCommand: () => new Promise<string>(resolve => { listeners.set(current, resolve); }),
     run: (...args: unknown[]) => runs.push(args),
   };
@@ -51,8 +107,10 @@ function sidebarModule() {
 
   function mount(part: string) {
     current = part;
+    let dirty = false;
     const cx = {
-      notify() {},
+      notify() { dirty = true; },
+      timer: { every() {}, after() {} },
       spawn(body: (context: object) => Promise<void>) { void body(cx); },
       focus_handle(): Handle {
         return {
@@ -63,8 +121,14 @@ function sidebarModule() {
     };
     const view = new Sidebar();
     view.init({ part }, cx);
-    const root = view.render(cx);
+    let root = view.render(cx);
     expect(focused).toBeUndefined();
+
+    function redraw() {
+      current = part;
+      root = view.render(cx);
+      dirty = false;
+    }
 
     async function focus(redirect?: string) {
       current = part;
@@ -74,6 +138,7 @@ function sidebarModule() {
       expect(send).toBeFunction();
       send!("focus");
       await Promise.resolve();
+      redraw();
       if (redirect) {
         expect(runs.splice(0)).toEqual([["pane.go", { direction: redirect }]]);
         return;
@@ -93,30 +158,111 @@ function sidebarModule() {
       expect(runs).toEqual([]);
     }
 
-    function press(keystroke: string, direction?: string) {
+    function key(keystroke: string) {
       current = part;
       const modifiers = {
         alt: keystroke.includes("alt-"), shift: keystroke.includes("shift-"),
-        control: false, platform: false, function: false,
+        control: keystroke.includes("ctrl-"), platform: keystroke.includes("cmd-"), function: false,
       };
       let stopped = false;
-      root.hooks.key?.({ keystroke, key: keystroke.at(-1), modifiers }, {
+      expect(root.hooks.handle).toBe(focused);
+      root.hooks.key({ keystroke, key: keystroke.split("-").at(-1), modifiers }, {
         ...cx, stop_propagation() { stopped = true; },
       });
+      if (dirty) redraw();
+      return { stopped, actions: runs.splice(0) };
+    }
+
+    function press(keystroke: string, direction?: string) {
       // The host binds these Alt chords globally. Either let the event through or handle it exactly once.
-      const actions = runs.splice(0);
+      const { stopped, actions } = key(keystroke);
       expect(stopped).toBe(direction === "edge" || actions.length > 0);
       expect(actions).toEqual(actions.length && direction && direction !== "edge" ? [["pane.go", { direction }]] : []);
     }
 
-    return { focus, press, select };
+    function find(id: string) {
+      const node = tree(root.hooks).find(child => child.id === id);
+      expect(node, id).toBeDefined();
+      return node!;
+    }
+
+    function click(id: string) {
+      const row = find(id);
+      const event = { button: "left", click_count: 1, modifiers: {} };
+      const context = { ...cx, stop_propagation() {} };
+      row.left?.(event, context);
+      row.up?.(event, context);
+      row.click?.(event, context);
+      if (dirty) redraw();
+      return runs.splice(0);
+    }
+
+    // ScrollHandle addresses direct children, including headings and rail wrappers.
+    function move(arrow: "up" | "down", id: string) {
+      const list = find("sheet-" + part);
+      if (list.scroll) list.scroll.index = undefined;
+      const before = tree(find(id)).map(visiblePaint);
+      const { actions, stopped } = key(arrow);
+      expect(actions).toEqual([]);
+      expect(tree(find(id)).map(visiblePaint), `${arrow} should highlight ${id}`).not.toEqual(before);
+      expect(stopped).toBe(true);
+      const after = find("sheet-" + part);
+      const selected = find(id);
+      expect(after.scroll?.index).toBe(after.children.findIndex(child => tree(child).includes(selected)));
+    }
+
+    function activate(id: string, command: unknown[]) {
+      const { actions, stopped } = key("enter");
+      expect(actions).toEqual([command]);
+      expect(stopped).toBe(true);
+      expect(click(id)).toEqual(actions);
+    }
+
+    function outlined(id: string) {
+      return tree(find(id)).some(node => visiblePaint(node).border_color === "ACCENT");
+    }
+
+    return { focus, press, select, key, click, move, activate, redraw, outlined };
   }
 
   return mount;
 }
 
+function agentModel(): Model {
+  // The host order differs from the rendered priority order. t2 has a pane, t3 can only be peeked.
+  return {
+    spaces: ["s1"], focusedAgent: "t1",
+    terminals: [
+      { address: "t4", pane: "p4", status: "working" },
+      { address: "t1", pane: "p1", status: "blocked",
+        records: { review: { app: "hermes", state: "working", title: "Review" } } },
+      { address: "t2", pane: "p2", parent: "t1", status: "done" },
+      { address: "t3", parent: "t2", status: "idle" },
+    ],
+  };
+}
+
 test("the sidebar opts into Herdr's directional focus history", () => {
   expect(manifest).toMatchObject({ focusable: true });
+});
+
+test("the retained list loses its row outline as soon as focus moves to the other list", async () => {
+  const mount = sidebarModule({ ...agentModel(), spaces: ["s1", "s2"] });
+  const spaces = mount("spaces");
+  const agents = mount("agents");
+  await spaces.focus();
+  spaces.move("down", "space-s2");
+  expect(spaces.outlined("space-s2")).toBe(true);
+
+  spaces.press("alt-j", "down");
+  await agents.focus();
+  expect(spaces.outlined("space-s2")).toBe(false);
+  agents.move("down", "helper-t1-t2");
+  expect(agents.outlined("helper-t1-t2")).toBe(true);
+
+  agents.press("alt-k", "up");
+  await spaces.focus();
+  expect(agents.outlined("helper-t1-t2")).toBe(false);
 });
 
 for (const part of ["spaces", "agents"]) {
@@ -159,5 +305,142 @@ for (const [clicked, prior, redirect, key, direction] of [
     await previous.focus();
     previous.press("alt-l", "right");
     await previous.focus();
+  });
+}
+
+for (const rail of [false, true]) {
+  test(`Spaces ${rail ? "rail" : "list"} arrows skip headers and folded machines, then Enter selects the space`, async () => {
+    const sidebar = sidebarModule({
+      rail, spaces: ["s1", "a/s2", "b/s3", "b/s4"], foldedMachines: ["a"],
+    })("spaces");
+    await sidebar.focus();
+    sidebar.move("down", "space-b/s3");
+    sidebar.move("down", "space-b/s4");
+    sidebar.move("up", "space-b/s3");
+    sidebar.activate("space-b/s3", ["space.select", { id: "b/s3" }]);
+  });
+}
+
+for (const [steps, command] of [
+  [["helper-t1-t2"], ["pane.focus", { terminal: "t2" }]],
+  [["helper-t1-t2", "helper-t1-t3"], ["terminal.peek", { terminal: "t3" }]],
+  [["helper-t1-t2", "helper-t1-t3", "helper-t1-t1#review"], ["pane.focus", { terminal: "t1" }]],
+] as [string[], unknown[]][]) {
+  test(`Agents follows the visible tree and Enter acts like clicking ${steps.at(-1)}`, async () => {
+    const sidebar = sidebarModule(agentModel())("agents");
+    await sidebar.focus();
+    for (const id of steps) {
+      sidebar.move("down", id);
+    }
+    sidebar.activate(steps.at(-1)!, command);
+  });
+}
+
+test("Agents skips folded helpers and section headings in both directions", async () => {
+  const sidebar = sidebarModule(agentModel())("agents");
+  expect(sidebar.click("helper-fold-t1")).toEqual([]);
+  await sidebar.focus();
+  sidebar.move("down", "agent-t4");
+  sidebar.move("up", "agent-t1");
+  sidebar.move("down", "agent-t4");
+  sidebar.activate("agent-t4", ["pane.focus", { pane: "p4" }]);
+});
+
+test("the Agents rail follows its own order, skipping invisible helpers", async () => {
+  const sidebar = sidebarModule({ ...agentModel(), rail: true })("agents");
+  await sidebar.focus();
+  sidebar.move("down", "agent-t2");
+  sidebar.move("down", "agent-t4");
+  sidebar.activate("agent-t4", ["pane.focus", { pane: "p4" }]);
+});
+
+test("Agents retains the previously focused agent when the host clears terminal focus", async () => {
+  const model: Model = { ...agentModel(), focusedAgent: "t4" };
+  const sidebar = sidebarModule(model)("agents");
+  delete model.focusedAgent;
+  await sidebar.focus();
+  sidebar.activate("agent-t4", ["pane.focus", { pane: "p4" }]);
+});
+
+test("Agents grouped by space skips section headings and a collapsed space", async () => {
+  const sidebar = sidebarModule({
+    sort: "grouped", spaces: ["s1", "s2", "s3"], focusedAgent: "t1",
+    terminals: [
+      { address: "t1", pane: "p1", space: "s1", status: "idle" },
+      { address: "t2", pane: "p2", space: "s2", status: "blocked" },
+      { address: "t3", pane: "p3", space: "s3", status: "working" },
+    ],
+  })("agents");
+  expect(sidebar.click("agent-section-space-s2")).toEqual([]);
+  await sidebar.focus();
+  sidebar.move("down", "agent-t3");
+  sidebar.activate("agent-t3", ["pane.focus", { pane: "p3" }]);
+});
+
+test("Agents keeps the selected terminal when another row takes its place in the group", async () => {
+  const terminals = [
+    { address: "t1", pane: "p1", space: "s1", status: "idle" },
+    { address: "t2", pane: "p2", space: "s2", status: "working" },
+    { address: "t3", pane: "p3", space: "s2", status: "blocked" },
+  ];
+  const sidebar = sidebarModule({ sort: "grouped", spaces: ["s1", "s2"], focusedAgent: "t1", terminals })("agents");
+  await sidebar.focus();
+  expect(sidebar.key("down").actions).toEqual([]);
+  // The terminal is still visible, now in a different pane. Neither the old index nor the old action is valid.
+  terminals.splice(1, 2, terminals[2], { ...terminals[1], pane: "p4" });
+  sidebar.redraw();
+  sidebar.activate("agent-t2", ["pane.focus", { pane: "p4" }]);
+});
+
+test("without an active agent Enter opens the first visible row", async () => {
+  const model = agentModel();
+  delete model.focusedAgent;
+  const sidebar = sidebarModule(model)("agents");
+  await sidebar.focus();
+  sidebar.activate("agent-t1", ["pane.focus", { pane: "p1" }]);
+});
+
+test("Spaces keeps the selected space through reorder and ignores modified keys", async () => {
+  const spaces = ["s1", "s2", "s3"];
+  const sidebar = sidebarModule({ spaces })("spaces");
+  await sidebar.focus();
+  expect(sidebar.key("down").actions).toEqual([]);
+  spaces.unshift(spaces.pop()!);
+  sidebar.redraw();
+  sidebar.press("shift-up");
+  sidebar.press("ctrl-enter");
+  sidebar.activate("space-s2", ["space.select", { id: "s2" }]);
+});
+
+for (const part of ["spaces", "agents"]) {
+  test(`${part} resumes from the active row when the selected row disappears`, async () => {
+    const spaces = ["s1", "s2", "s3"];
+    const terminals = spaces.map((space, i) => ({
+      space, address: `t${i + 1}`, pane: `p${i + 1}`, status: "working",
+    }));
+    const sidebar = sidebarModule({ sort: "grouped", spaces, terminals, focusedAgent: "t1" })(part);
+    await sidebar.focus();
+    sidebar.move("down", part === "spaces" ? "space-s2" : "agent-t2");
+    spaces.splice(1, 1);
+    terminals.splice(1, 1);
+    sidebar.redraw();
+    expect(sidebar.key("enter").actions).toEqual([]);
+    const target = part === "spaces" ? "space-s3" : "agent-t3";
+    sidebar.move("down", target);
+    sidebar.activate(target, part === "spaces" ? ["space.select", { id: "s3" }] : ["pane.focus", { pane: "p3" }]);
+  });
+
+  test(`${part} drops a stale selection when the list empties and preserves pane navigation`, async () => {
+    const model = { ...agentModel(), spaces: ["s1", "s2"] };
+    const sidebar = sidebarModule(model)(part);
+    await sidebar.focus();
+    expect(sidebar.key("down").actions).toEqual([]);
+    model.spaces = [];
+    model.terminals = [];
+    sidebar.redraw();
+    for (const key of ["enter", "up", "down", "enter"]) {
+      expect(sidebar.key(key).actions).toEqual([]);
+    }
+    sidebar.press("alt-l", "right");
   });
 }

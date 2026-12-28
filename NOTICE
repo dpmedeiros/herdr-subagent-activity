@@ -34,12 +34,13 @@ Compared with the `sheet-side` mod and `main` layout as released in v0.1.21:
     meta lookup by subagent id. A working Claude Code subagent row gets a dim
     second line with its latest tool call, read from the subagent's transcript.
     Compared with commit 340199c, the tree guides of a subagent row (`guideCell`)
-    are redrawn so that they stretch to the height of a two-line row. This is
-    the only substantive change.
+    are redrawn so that they stretch to the height of a two-line row.
   - main.js and spaces.js use `sheet-side-subagent-activity` for the
     `openOverlay` calls that name the mod itself.
   - mod.json opts into directional focus. main.js handles keyboard navigation
-    between Spaces and Agents and marks the focused list.
+    between Spaces and Agents, marks the focused list and outlines the row
+    selected with Up and Down. spaces.js and agents.js supply the visible
+    rows and their click actions so Enter can open the selected row.
   - main.js also passes `cx` on to the agent list (`render(cx)`,
     `agentList(t, narrow, cx)` and `this.agents.rows(t, narrow, cx)`, four
     lines), which the new agents.js needs to look up the subagents' files. This

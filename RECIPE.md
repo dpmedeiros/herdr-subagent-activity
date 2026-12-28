@@ -39,6 +39,8 @@ The second line:
 
 Keyboard navigation uses Herdr’s global `pane.go` bindings. Alt-H from the leftmost terminal returns to the last sidebar list used. Alt-J moves down to Agents, Alt-K moves up to Spaces and Alt-L returns to the work area. A 2px accent line marks the focused list. If the header or footer receives a `focus` command, it passes focus to the adjacent list.
 
+Up and Down move a 2px accent outline between visible rows, including helpers. The list scrolls to keep that row in view. Enter runs the same action as a click. The selection follows the row by ID through a reorder. If the row disappears, Enter does nothing until the user selects another row or reenters the list.
+
 Clicks:
 
 - Agent row: `pane.focus {pane}`. Its icon, when it has subagents, folds or unfolds them (kept per agent). The fold button at the right does the same. A subagent that needs you keeps its agent unfolded.
@@ -83,6 +85,8 @@ Mod `mods/sheet-side-subagent-activity/`, the `sheet-side` mod of Herdr v0.1.21 
 - `menus.js`: `SidebarMenu`, the space and machines popups.
 - `sidebar.js`: the sidebar's fold, hide and width memory.
 
+In `main.js`, `RowSelection` reads the rows that `SpaceList` and `AgentList` draw. Only selectable rows supply an ID and action. Headings and other controls still count toward the child index for `ScrollHandle.scroll_to_item`.
+
 The activity feature, all in `agents.js`:
 
 - `SUBAGENT_RECORDS`: which records are subagents. Claude Code ids match `/^a[0-9a-f]{12,}$/`; Hermes records all count. Background shells and monitors do not.
@@ -122,6 +126,7 @@ Art: none of its own. Icons come from `mods/workspace-chrome/` and `frame/welcom
 - `herdr-app check mods/sheet-side-subagent-activity` passes (with `HERDR_APP_HOME` set to a scratch folder).
 - `layouts/herdr-subagent-activity.json` parses as JSON, names `sheet-side-subagent-activity` in exactly four blocks (`sidebar-top`, `spaces`, `agents`, `sidebar-footer`) and names no `sheet-side` mod.
 - `agents.js` is the subagent-activity version; `menus.js` and `sidebar.js` are the v0.1.21 `sheet-side` files unchanged; `main.js` and `spaces.js` name the renamed mod in `openOverlay`. Keep the `cx` forwarding and focus navigation in `main.js` and the `focusable` flag in `mod.json`.
+- In both lists and on the folded rail, Up and Down skip headings and hidden rows. Enter opens the outlined item.
 - After `mkdir -p ~/.config/herdr-app/mods ~/.config/herdr-app/layouts` and copying the mod folder and the layout file in, `herdr-app do layout.switch '{"name":"herdr-subagent-activity"}'` shows the layout, titled "Herdr + subagent activity" in Settings, with the four options of `main`.
 - With a Claude Code session in a space, a subagent that is working shows a second line within a few polls (4 seconds each) of its first tool call. It changes as the subagent's tool calls change and disappears when the subagent finishes or goes idle.
 - For a Bash call with a `description`, the line is the description and the command text appears nowhere in the window. For a Read call it is `Reading <file name>` with no directory.

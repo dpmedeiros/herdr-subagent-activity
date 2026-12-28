@@ -171,6 +171,7 @@ function appGlobals(execs: unknown[][]): Record<string, unknown> {
   const sidebar = { id: "root", children: [{ id: "sidebar", size: { px: 268 } }] };
   return {
     View: class {}, div: fakeElement, image: fakeElement, svg: fakeElement, h_flex: fakeElement, v_flex: fakeElement,
+    ScrollHandle: { new: () => ({ scroll_to_item(_index: number) {} }) },
     agents: () => [agent], terminals: () => [terminal], focused: () => null, hc: async () => ({ code: 0 }),
     panes: () => [{ tab: agent.tab, terminal: "t1", program, title: agent.title }],
     spaces: () => [{ tabs: [{ id: agent.tab, name: agent.title, named: true }] }],
