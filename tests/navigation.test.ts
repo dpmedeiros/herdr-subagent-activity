@@ -334,6 +334,17 @@ for (const [steps, command] of [
     }
     sidebar.activate(steps.at(-1)!, command);
   });
+
+  test(`Enter ignores removed ${steps.at(-1)} before redraw, even while its owner is live`, async () => {
+    const model = agentModel();
+    const sidebar = sidebarModule(model)("agents");
+    await sidebar.focus();
+    for (const id of steps) {
+      sidebar.move("down", id);
+    }
+    model.terminals = model.terminals!.filter(t => !t.parent).map(t => ({ ...t, records: {} }));
+    expect(sidebar.key("enter").actions).toEqual([]);
+  });
 }
 
 test("Agents skips folded helpers and section headings in both directions", async () => {
@@ -392,6 +403,21 @@ test("Agents keeps the selected terminal when another row takes its place in the
   sidebar.activate("agent-t2", ["pane.focus", { pane: "p4" }]);
 });
 
+test("Enter and click follow the selected agent when its pane changes owners before redraw", async () => {
+  const model = { ...agentModel(), rail: true };
+  const sidebar = sidebarModule(model)("agents");
+  await sidebar.focus();
+  sidebar.move("down", "agent-t2");
+  sidebar.move("down", "agent-t4");
+  sidebar.move("up", "agent-t2");
+  model.terminals = model.terminals!.map(t => {
+    if (t.address === "t2") return { ...t, pane: "p4" };
+    if (t.address === "t4") return { ...t, pane: "p2" };
+    return t;
+  });
+  sidebar.activate("agent-t2", ["pane.focus", { pane: "p4" }]);
+});
+
 test("without an active agent Enter opens the first visible row", async () => {
   const model = agentModel();
   delete model.focusedAgent;
@@ -413,6 +439,16 @@ test("Spaces keeps the selected space through reorder and ignores modified keys"
 });
 
 for (const part of ["spaces", "agents"]) {
+  test(`${part} ignores Enter when the selected row disappears before redraw`, async () => {
+    const model = { ...agentModel(), rail: true, spaces: ["s1", "s2", "s3"] };
+    const sidebar = sidebarModule(model)(part);
+    await sidebar.focus();
+    sidebar.move("down", part === "spaces" ? "space-s2" : "agent-t2");
+    model.spaces.splice(1, 1);
+    model.terminals = model.terminals!.filter(t => !t.parent);
+    expect(sidebar.key("enter").actions).toEqual([]);
+  });
+
   test(`${part} resumes from the active row when the selected row disappears`, async () => {
     const spaces = ["s1", "s2", "s3"];
     const terminals = spaces.map((space, i) => ({

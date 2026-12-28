@@ -257,12 +257,16 @@ function helperChoices() {
 }
 const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON.stringify(choices));
 
-function agentItem(a) {
-  const id = `agent-${a.address}`;
+function agentItem({ address, focused }) {
+  const id = `agent-${address}`;
   function activate() {
-    run("pane.focus", { pane: a.pane });
+    // Another terminal may occupy the old pane before the list redraws.
+    const pane = agents().find(agent => agent.address === address)?.pane;
+    if (pane) {
+      run("pane.focus", { pane });
+    }
   }
-  return { id, active: a.focused, activate, element: h_flex().id(id).on_click(activate) };
+  return { id, active: focused, activate, element: h_flex().id(id).on_click(activate) };
 }
 
 export class AgentList {
@@ -612,7 +616,7 @@ export class AgentList {
     return under.includes("blocked") ? "blocked" : under.includes("working") ? "working" : null;
   }
 
-  subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority, active) {
+  subRow(t, parent, { terminal: k, status, lines }, shown, byPriority, active) {
     const pic = appIcon(k.program, 14, t);
     const phrase = k.rec && status === "working" ? this.activity.get(k.address) : null;
     const name = div().min_w(0).truncate().when(!phrase, el => el.flex_1())
@@ -620,11 +624,17 @@ export class AgentList {
       .child(k.name || k.template || k.program?.name || k.address);
     const id = `helper-${parent}-${k.address}`;
     function activate() {
-      if (k.rec) {
-        run("pane.focus", { terminal: k.owner });
-      } else {
-        run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address });
+      const terminal = k.rec ? k.owner : k.address;
+      const live = terminals().find(t => t.address === terminal && t.state === "live");
+      if (!live) {
+        return;
       }
+      // A ghost represents a parent omitted from the live records while its child works.
+      if (k.rec && !k.ghost && !recordIds(live).includes(k.id)) {
+        return;
+      }
+      const focusPane = k.rec || agents().some(a => a.address === terminal && a.pane);
+      run(focusPane ? "pane.focus" : "terminal.peek", { terminal });
     }
     const element = h_flex().id(id).pl(28).pr(8).rounded(7).flex_none().items_center()
       .when(!phrase, el => el.h(26)).when(Boolean(phrase), el => el.min_h(26))
@@ -750,7 +760,7 @@ export class AgentList {
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
         const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
         return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced),
-          ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, byPriority, active)))];
+          ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, byPriority, active)))];
       }) : [])];
     });
   }

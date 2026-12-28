@@ -415,7 +415,9 @@ export class SpaceList {
       const fill = markFill(t, colors[r.w.id]);
       const { id, active } = r.w;
       function activate() {
-        run("space.select", { id });
+        if (spaces().some(space => space.id === id)) {
+          run("space.select", { id });
+        }
       }
       const element = collapsed ? this.compact(r, t, fill, activate) : this.row(r, t, fill, fromIndex, sp, activate);
       return { id, active, activate, element };
