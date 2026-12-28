@@ -569,6 +569,7 @@ export class AgentList {
     const pic = appIcon(a.program, 15, t);
     const full = byPriority || a.pinned;
     const title = full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
+    const showDetail = full && Boolean(detail);
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     const busy = this.busy(a, members);
     const item = agentItem(a);
@@ -583,9 +584,13 @@ export class AgentList {
       })
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
         .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
-      .child(h_flex().flex_1().min_w(0).items_center().gap(5)
-        .child(div().min_w(0).max_w(full && detail ? 112 : 200).truncate().text_color(a.status === "idle" && !a.focused && !busy ? t.muted : t.foreground).child(title))
-        .when(full && Boolean(detail), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${detail}`))))
+      // Keep short space names readable. Reserve a share of the available width for the
+      // detail so it can yield room to the name and controls in a narrow sidebar.
+      .child(h_flex().flex_1().min_w(0).overflow_hidden().items_center().gap(5)
+        .child(div().flex_initial().min_w(showDetail ? 28 : 0).truncate()
+          .text_color(a.status === "idle" && !a.focused && !busy ? t.muted : t.foreground).child(title))
+        .when(showDetail, el => el.child(div().flex_initial().min_w_1_6().truncate().text_color(t.dim)
+          .child(`· ${detail}`))))
       .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)

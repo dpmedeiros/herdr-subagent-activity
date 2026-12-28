@@ -14,7 +14,7 @@ type Handler = (event: object, cx: object) => void;
 type Paint = Record<string, unknown>;
 type Hooks = {
   id?: string; handle?: Handle; key?: Handler; left?: Handler; up?: Handler; click?: Handler;
-  children: Hooks[]; paint: Paint; focusPaint?: Paint; scroll?: Scroll;
+  children: Hooks[]; text?: string; paint: Paint; focusPaint?: Paint; scroll?: Scroll;
 };
 
 class Scroll {
@@ -32,8 +32,10 @@ function element() {
       return (...args: any[]) => {
         if (method === "id") target.id = args[0];
         if (method === "child" && args[0]?.hooks) target.children.push(args[0].hooks);
+        if (method === "child" && typeof args[0] === "string") target.text = args[0];
         if (method === "children") target.children.push(...args[0].map((child: any) => child.hooks));
         if (/^(bg|border.*|text_color|opacity)$/.test(String(method))) target.paint[String(method)] = args[0];
+        if (/^(w|max_w|truncate|flex_none|flex_1)$/.test(String(method))) target.paint[String(method)] = args[0] ?? true;
         if (method === "focus") {
           const style = element();
           args[0](style);
@@ -64,10 +66,11 @@ function visiblePaint(node: Hooks): Paint {
 
 type Terminal = {
   address: string; status: string; parent?: string; pane?: string; space?: string; records?: Record<string, object>;
+  title?: string; pinned?: boolean;
 };
 type Model = {
   spaces?: string[]; terminals?: Terminal[]; rail?: boolean; foldedMachines?: string[]; focusedAgent?: string;
-  sort?: "grouped";
+  sort?: "grouped"; width?: number;
 };
 
 // Herdr shares module code, but each copy has its own props and command queue.
@@ -77,16 +80,19 @@ function sidebarModule(model: Model = {}) {
   let focused: Handle | undefined;
   const runs: unknown[][] = [];
   const stored = new Map([["machines.folded", JSON.stringify(model.foldedMachines ?? [])]]);
-  const program = { name: "Agent", key: "agent", agent: true };
+  const program = { name: "Agent", key: "agent", agent: true, icon: "agent.svg" };
   function agents() {
     return (model.terminals ?? []).filter(t => t.pane).map((t, seq) => ({
       ...t, program, seq, space: t.space ?? "s1", space_name: t.space ?? "Project", tab: "tab-" + t.address,
-      title: t.address, focused: t.address === model.focusedAgent,
+      title: t.title ?? t.address, focused: t.address === model.focusedAgent,
     }));
   }
   const globals = {
     View: class {}, ScrollHandle: Scroll, theme: () => ({ ...THEME, accent: "ACCENT" }),
-    layout: () => model.rail ? { id: "sidebar", size: { px: 44 } } : layout,
+    layout() {
+      const px = model.rail ? 44 : model.width;
+      return px === undefined ? layout : { id: "sidebar", size: { px } };
+    },
     window: () => ({ platform: "linux", visible: true, active: true }),
     agents, focused: () => ({ agent: agents().find(a => a.focused)?.address }),
     terminals: () => (model.terminals ?? []).map(t => ({ ...t, program, state: "live" })),
@@ -222,7 +228,7 @@ function sidebarModule(model: Model = {}) {
       return tree(find(id)).some(node => visiblePaint(node).border_color === "ACCENT");
     }
 
-    return { focus, press, select, key, click, move, activate, redraw, outlined };
+    return { focus, press, select, key, click, move, activate, redraw, outlined, find };
   }
 
   return mount;
@@ -240,6 +246,62 @@ function agentModel(): Model {
       { address: "t3", parent: "t2", status: "idle" },
     ],
   };
+}
+
+// The fake GPUI records layout constraints, not glyph widths. Check the whole path to each label
+// so a fixed width on its container would be caught too.
+function expectFlexibleLabels(row: Hooks, labels: readonly string[]) {
+  for (const label of labels) {
+    const path = tree(row).filter(node => tree(node).some(child => child.text === label));
+    const text = path.at(-1);
+    expect(text?.paint.truncate, label).toBe(true);
+    expect(text?.paint.flex_none, label).toBeUndefined();
+    expect(path.map(node => node.paint).filter(style => "w" in style || "max_w" in style), label).toEqual([]);
+    // A zero flex basis lets a long sibling take all the room, or wastes half the row on a short sibling.
+    if (labels.length > 1) {
+      expect(text?.paint.flex_1, label).toBeUndefined();
+    }
+  }
+}
+
+const longSpace = "Continuous integration infrastructure maintenance";
+const longTitle = "Investigate intermittent failures in the test runner";
+
+test("widening Spaces leaves a long name free to use the row", async () => {
+  const model = { width: 160, spaces: [longSpace] };
+  const sidebar = sidebarModule(model)("spaces");
+  await sidebar.focus();
+  sidebar.activate(`space-${longSpace}`, ["space.select", { id: longSpace }]);
+  model.width = 480;
+  sidebar.redraw();
+  expectFlexibleLabels(sidebar.find(`space-${longSpace}`), [longSpace]);
+});
+
+for (const { mode, space, title, labels } of [
+  { mode: "grouped", space: "api", title: longTitle, labels: [longTitle] },
+  { mode: "priority", space: longSpace, title: "Build", labels: [longSpace, "· Build"] },
+  { mode: "pinned", space: "api", title: longTitle, labels: ["api", `· ${longTitle}`] },
+  { mode: "priority without detail", space: longSpace, title: "1", labels: [longSpace] },
+] as const) {
+  test(`widening Agents leaves room for long labels beside the icon, age and status (${mode})`, async () => {
+    const pinned = mode === "pinned";
+    const model: Model = {
+      width: 160, sort: pinned || mode === "grouped" ? "grouped" : undefined,
+      terminals: [{ address: "t1", pane: "p1", status: "blocked", space, pinned, title }],
+    };
+    const sidebar = sidebarModule(model)("agents");
+    await sidebar.focus();
+    const status = model.sort === "grouped" ? "Needs you" : "!";
+    const row = tree(sidebar.find("agent-t1"));
+    expect(sidebar.find("agent-icon-t1").paint.flex_none).toBe(true);
+    expect(row.find(node => node.text === "<1m")?.paint.flex_none).toBe(true);
+    expect(row.find(node => node.text === status)?.paint.flex_none).toBe(true);
+    sidebar.activate("agent-t1", ["pane.focus", { pane: "p1" }]);
+
+    model.width = 480;
+    sidebar.redraw();
+    expectFlexibleLabels(sidebar.find("agent-t1"), labels);
+  });
 }
 
 test("the sidebar opts into Herdr's directional focus history", () => {

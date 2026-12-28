@@ -108,7 +108,8 @@ The mod is a copy of the v0.1.21 `sheet-side` sidebar with subagent activity and
 3. Keep the rename: the two `openOverlay({ mod: ... })` calls in `main.js` and `spaces.js` must name `sheet-side-subagent-activity`.
 4. In `main.js`, keep passing `cx` into `this.agents.rows(t, narrow, cx)` (through `render(cx)` and `agentList(t, narrow, cx)`). Without it, the lookup of the subagents' files never starts, and there are no second lines and no nesting.
 5. Keep `"focusable": true` in `mod.json`, the focus listener and row selection in `main.js`, and the row IDs and click actions that `spaces.js` and `agents.js` pass to it.
-6. Compare `layouts/herdr-subagent-activity.json` with the new release's `main` layout and update `cloned_from`.
+6. In `AgentList.row`, keep the name and tab detail flexible so widening the sidebar reveals more text.
+7. Compare `layouts/herdr-subagent-activity.json` with the new release's `main` layout and update `cloned_from`.
 
 See [NOTICE](NOTICE) for the provenance of `agents.js`.
 
