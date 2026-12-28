@@ -16,7 +16,9 @@ Left to right, a row (`root`, background `chrome`, no title bar, window buttons 
   - Footer, 32px: a 1px top border, a machine button (this computer or the shown space's machine) and a settings button (`app.settings`).
 - **Work area**, a column: the tab bar (46px, mod `sheet-tabs`), then the sheet with 8px margins left (hidden until the sidebar is hidden) and right, 8px below. The sheet is rounded (radius 11 on all corners, outside `chrome`), has background `background` and a 1px `border` divider. It holds the active tab's panes (1px gap, header 32px from mod `sheet-pane`, focus line 1px `accent`, veil 0.15) and the hidden 368px Files and Changes panel (min 280, max 900).
 
-In the Agents list a row is 30px high: the agent's program icon (15px), its name (and, when grouped by space, its tab detail in dim text), the age of its last status change (`<1m`, `5m`, `2h`, `3d`), a pin button while hovered, and a status mark at the right. A subagent row sits under its agent, indented 28px, with tree lines (`├`, `└`, `│`) drawn as 1.5px `input` borders, the program icon (14px), its name, and a status mark. A working subagent row is at least 26px high and holds a second line, 11px, `dim` colour, truncated with an ellipsis, with a tooltip of the full phrase; 2px of padding above the name and below the phrase is on the text column, not on the row, so the tree lines of two rows meet. A row without the line is 26px.
+Each 30px agent row starts with a 15px program icon. Under a space heading, the row shows the agent name. Pinned rows and rows grouped by priority show the space name followed by the tab detail in dim text when available. Widening the sidebar reveals more of each label. Text that still overflows ends with an ellipsis. The age of the last status change (`<1m`, `5m`, `2h`, `3d`) and the status mark sit at the right. Hovering replaces the age with a pin button.
+
+A subagent row sits under its agent, indented 28px, with tree lines (`├`, `└`, `│`) drawn as 1.5px `input` borders, the program icon (14px), its name, and a status mark. A working subagent row is at least 26px high and holds a second line, 11px, `dim` colour, truncated with an ellipsis, with a tooltip of the full phrase. The text column has 2px of padding above the name and below the phrase so the tree lines of two rows meet. A row without the line is 26px.
 
 ## How it behaves
 
@@ -36,6 +38,10 @@ The second line:
 - It shows only on a subagent row whose status is working. Idle, done and blocked rows have none.
 - The phrase comes from the subagent's latest complete tool call: Read, Edit and Write give `Reading`, `Editing` or `Writing` plus the file's base name; Bash gives its `description`, or "Running a command"; Agent and Task give their `description`; Grep gives `Searching for <pattern>`; Glob gives `Finding <pattern>`; any other tool, or one with nothing to show, gives `Using <Tool>`. Newlines become spaces, control characters are removed, and the text is cut at 120 characters.
 - It is looked up every 4 seconds while the window is visible, so it lags the subagent by a few seconds (4 to 15 seconds were seen on stock 0.1.21). A look that finds nothing or fails leaves the line as it was. When the subagent's meta file says it finished, the line is removed.
+
+Keyboard navigation uses Herdr’s global `pane.go` bindings. Alt-H from the leftmost terminal returns to the last sidebar list used. Alt-J moves down to Agents, Alt-K moves up to Spaces and Alt-L returns to the work area. A 2px accent line marks the focused list. If the header or footer receives a `focus` command, it passes focus to the adjacent list.
+
+Up and Down move a 2px accent outline between visible rows, including helpers. The list scrolls to keep that row in view. Enter runs the same action as a click. The selection follows the row by ID through a reorder. If the row disappears, Enter does nothing until the user selects another row or reenters the list.
 
 Clicks:
 
@@ -73,13 +79,15 @@ root (row)
 
 Shipped mods used: `sheet-tabs`, `sheet-pane`, `files`, `changes`, `agents` (sort popup), `workspace-chrome` (icons), `machine-add`.
 
-Mod `mods/sheet-side-subagent-activity/`, the `sheet-side` mod of Herdr v0.1.21 with only `agents.js` replaced by the subagent-activity version (herdr-app fork commit 340199c, see NOTICE). `agents.js` is the only substantive change; `main.js` and `spaces.js` differ from stock only by the mod-name rename (and `main.js` passes `cx` to `rows`, below). `mod.json` is `{ "place": "none" }`. One class, `SheetSide` in `main.js`, draws the part named by `props().part` (`top`, `spaces`, `agents`, `foot`) or, when `props().menu` is set, a popup. Files:
+Mod `mods/sheet-side-subagent-activity/`, the `sheet-side` mod of Herdr v0.1.21 with subagent activity in `agents.js` (herdr-app fork commit 340199c, see NOTICE) and keyboard navigation in `main.js`. `mod.json` is `{ "place": "none", "focusable": true }`. One class, `SheetSide` in `main.js`, draws the part named by `props().part` (`top`, `spaces`, `agents`, `foot`) or, when `props().menu` is set, a popup. Files:
 
 - `main.js`: the view; the top, headings, footer and Agents block; the machines menu, opened with `openOverlay({ mod: "sheet-side-subagent-activity", kind: "popup" })`; it passes `cx` to `AgentList.rows`.
 - `agents.js`: `AgentList`, the agent and subagent rows, grouping, pins, folds, the meta lookup and the activity lookup. This is the only file with the second line.
 - `spaces.js`: `SpaceList`, the spaces grouped by machine; one `openOverlay` naming the mod, for the space menu.
 - `menus.js`: `SidebarMenu`, the space and machines popups.
 - `sidebar.js`: the sidebar's fold, hide and width memory.
+
+In `main.js`, `RowSelection` reads the rows that `SpaceList` and `AgentList` draw. Only selectable rows supply an ID and action. Headings and other controls still count toward the child index for `ScrollHandle.scroll_to_item`.
 
 The activity feature, all in `agents.js`:
 
@@ -93,7 +101,7 @@ The activity feature, all in `agents.js`:
 - `AgentList.subRow`: the second line. The row is `h(26)` without a phrase and `min_h(26)` with one, with no vertical padding of its own; the column holding the name and the phrase has `py(2)`.
 - `guideCell`: one 9px wide tree guide cell (4px margin right), as high as the row (`self_stretch`, no pixel heights or offsets). A `│` is a 1.5px `input` left border over the whole cell. An elbow is a column of two `flex_1` halves: the top half has the left border, a 1.5px bottom border (the arm, at the row's middle) and `rounded_bl(6)`; the bottom half has the left border for a `├` and nothing for a `└`. A blank cell draws nothing.
 
-`herdr` functions and commands called: `agents`, `terminals`, `panes`, `focused`, `spaces`, `machines`, `layout`, `layoutOptions`, `shared`, `setShared`, `setAgentOrder`, `theme`, `updates`, `window`, `keys`, `props`, `checking`, `openOverlay`, `run` (`pane.focus`, `terminal.peek`, `space.new`, `app.palette`, `app.settings`, `layout.resize`, `layout.hide`, `layout.show`, `mod.open`), `hc` (`hc label <address> herdr.pinned=1`), `exec` (with `on` and `timeout`). Timers: `cx.timer.every(4000)` for the activity look, `cx.timer.every(30000)` to redraw ages, `cx.timer.after(4000)` for pin feedback. Stored in `localStorage`: `helpers.folded`, `idle.open`, `agents.changed`.
+`herdr` functions and commands called: `agents`, `terminals`, `panes`, `focused`, `spaces`, `machines`, `layout`, `layoutOptions`, `shared`, `setShared`, `setAgentOrder`, `theme`, `updates`, `window`, `keys`, `props`, `checking`, `nextCommand`, `openOverlay`, `run` (`pane.go`, `pane.focus`, `terminal.peek`, `space.new`, `app.palette`, `app.settings`, `layout.resize`, `layout.hide`, `layout.show`, `mod.open`), `hc` (`hc label <address> herdr.pinned=1`), `exec` (with `on` and `timeout`). Timers: `cx.timer.every(4000)` for the activity look, `cx.timer.every(30000)` to redraw ages, `cx.timer.after(4000)` for pin feedback. Stored in `localStorage`: `helpers.folded`, `idle.open`, `agents.changed`.
 
 Programs run, on the machine that runs the agent: `sh -c`, with `grep`, `dirname`, `wc`, `tail` and `awk` (`LC_ALL=C`). No network access.
 
@@ -119,7 +127,8 @@ Art: none of its own. Icons come from `mods/workspace-chrome/` and `frame/welcom
 
 - `herdr-app check mods/sheet-side-subagent-activity` passes (with `HERDR_APP_HOME` set to a scratch folder).
 - `layouts/herdr-subagent-activity.json` parses as JSON, names `sheet-side-subagent-activity` in exactly four blocks (`sidebar-top`, `spaces`, `agents`, `sidebar-footer`) and names no `sheet-side` mod.
-- `agents.js` is the subagent-activity version; `menus.js` and `sidebar.js` are the v0.1.21 `sheet-side` files unchanged; `main.js` and `spaces.js` differ from them only by the two `openOverlay` mod names (and the four `cx` lines in `main.js`).
+- `agents.js` is the subagent-activity version; `menus.js` and `sidebar.js` are the v0.1.21 `sheet-side` files unchanged; `main.js` and `spaces.js` name the renamed mod in `openOverlay`. Keep the `cx` forwarding and focus navigation in `main.js` and the `focusable` flag in `mod.json`.
+- From the leftmost terminal, press Alt-H to enter the sidebar. Down should move only the outline, skipping headings and hidden rows. Enter should open the outlined item. Return with Alt-H and use Alt-J or Alt-K to switch lists. Only the focused list should have an outline. Repeat on the folded rail.
 - After `mkdir -p ~/.config/herdr-app/mods ~/.config/herdr-app/layouts` and copying the mod folder and the layout file in, `herdr-app do layout.switch '{"name":"herdr-subagent-activity"}'` shows the layout, titled "Herdr + subagent activity" in Settings, with the four options of `main`.
 - With a Claude Code session in a space, a subagent that is working shows a second line within a few polls (4 seconds each) of its first tool call. It changes as the subagent's tool calls change and disappears when the subagent finishes or goes idle.
 - For a Bash call with a `description`, the line is the description and the command text appears nowhere in the window. For a Read call it is `Reading <file name>` with no directory.

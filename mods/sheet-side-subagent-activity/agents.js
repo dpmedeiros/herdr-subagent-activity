@@ -257,8 +257,21 @@ function helperChoices() {
 }
 const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON.stringify(choices));
 
+function agentItem({ address, focused }) {
+  const id = `agent-${address}`;
+  function activate() {
+    // Another terminal may occupy the old pane before the list redraws.
+    const pane = agents().find(agent => agent.address === address)?.pane;
+    if (pane) {
+      run("pane.focus", { pane });
+    }
+  }
+  return { id, active: focused, activate, element: h_flex().id(id).on_click(activate) };
+}
+
 export class AgentList {
-  constructor(cx, persist) {
+  constructor(cx, persist, selection) {
+    this.selection = selection;
     this.persist = persist;
     this.idleOpen = localStorage.getItem("idle.open") === "true";
     this.folded = new Set();
@@ -556,9 +569,11 @@ export class AgentList {
     const pic = appIcon(a.program, 15, t);
     const full = byPriority || a.pinned;
     const title = full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
+    const showDetail = full && Boolean(detail);
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     const busy = this.busy(a, members);
-    return h_flex().id(`agent-${a.address}`).h(30).px(8).gap(7).rounded(7).flex_none().items_center()
+    const item = agentItem(a);
+    item.element.h(30).px(8).gap(7).rounded(7).flex_none().items_center()
       .when(a.focused, el => el.bg(t.selected))
       .hover(s => s.bg(t.hover)).cursor_pointer()
       .tooltip([a.space_name, detail, machine].filter(Boolean).join(" · "))
@@ -567,12 +582,15 @@ export class AgentList {
         else if (this.hovered === a.address) this.hovered = null;
         cx.notify();
       })
-      .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
         .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
-      .child(h_flex().flex_1().min_w(0).items_center().gap(5)
-        .child(div().min_w(0).max_w(full && detail ? 112 : 200).truncate().text_color(a.status === "idle" && !a.focused && !busy ? t.muted : t.foreground).child(title))
-        .when(full && Boolean(detail), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${detail}`))))
+      // Keep short space names readable. Reserve a share of the available width for the
+      // detail so it can yield room to the name and controls in a narrow sidebar.
+      .child(h_flex().flex_1().min_w(0).overflow_hidden().items_center().gap(5)
+        .child(div().flex_initial().min_w(showDetail ? 28 : 0).truncate()
+          .text_color(a.status === "idle" && !a.focused && !busy ? t.muted : t.foreground).child(title))
+        .when(showDetail, el => el.child(div().flex_initial().min_w_1_6().truncate().text_color(t.dim)
+          .child(`· ${detail}`))))
       .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
@@ -592,6 +610,7 @@ export class AgentList {
           .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
       .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
       .child(mark(t, busy ?? a.status, byPriority && !a.pinned));
+    return item;
   }
 
   // Its own turn ended but something it started still works or needs the user: say that.
@@ -602,16 +621,30 @@ export class AgentList {
     return under.includes("blocked") ? "blocked" : under.includes("working") ? "working" : null;
   }
 
-  subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
+  subRow(t, parent, { terminal: k, status, lines }, shown, byPriority, active) {
     const pic = appIcon(k.program, 14, t);
     const phrase = k.rec && status === "working" ? this.activity.get(k.address) : null;
     const name = div().min_w(0).truncate().when(!phrase, el => el.flex_1())
       .text_color(k.address === shown ? t.foreground : k.ghost ? t.dim : t.muted)
       .child(k.name || k.template || k.program?.name || k.address);
-    return h_flex().id(`helper-${parent}-${k.address}`).pl(28).pr(8).rounded(7).flex_none().items_center()
+    const id = `helper-${parent}-${k.address}`;
+    function activate() {
+      const terminal = k.rec ? k.owner : k.address;
+      const live = terminals().find(t => t.address === terminal && t.state === "live");
+      if (!live) {
+        return;
+      }
+      // A ghost represents a parent omitted from the live records while its child works.
+      if (k.rec && !k.ghost && !recordIds(live).includes(k.id)) {
+        return;
+      }
+      const focusPane = k.rec || agents().some(a => a.address === terminal && a.pane);
+      run(focusPane ? "pane.focus" : "terminal.peek", { terminal });
+    }
+    const element = h_flex().id(id).pl(28).pr(8).rounded(7).flex_none().items_center()
       .when(!phrase, el => el.h(26)).when(Boolean(phrase), el => el.min_h(26))
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
-      .on_click(() => k.rec ? run("pane.focus", { terminal: k.owner }) : run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
+      .on_click(activate)
       .children(lines.map(line => guideCell(t, line)))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(phrase
@@ -621,9 +654,16 @@ export class AgentList {
           .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).tooltip(phrase).child(phrase))
         : name)
       .child(mark(t, status, byPriority));
+    return { id, active: k.address === active, activate, element };
   }
 
   rows(t, rail, cx) {
+    const items = this.items(t, rail, cx);
+    this.selection?.update(items, t, rail);
+    return items.map(({ element }) => rail ? h_flex().flex_none().justify_center().child(element) : element);
+  }
+
+  items(t, rail, cx) {
     const all = terminals();
     this.records(all, cx);
     if (this.persist) this.restorePins(all);
@@ -674,14 +714,23 @@ export class AgentList {
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
-    if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
-      .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
-      .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
-      .child(mark(t, this.busy(a, helpers.get(a.address)) ?? a.status, true))));
+    if (rail) {
+      return ordered.map(({ agent: a }, i) => {
+        const item = agentItem(a);
+        item.element.w(36).h(26).px(1).gap(3)
+          .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+          .tooltip(`${a.space_name} · ${a.tab_name}`)
+          .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t)
+            ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
+          .child(mark(t, this.busy(a, helpers.get(a.address)) ?? a.status, true));
+        return item;
+      });
+    }
 
     const titles = labelsFor(ordered.map(({ agent }) => agent));
-    const shown = focused()?.agent;
+    const focus = focused();
+    const shown = focus?.agent;
+    const active = list.find(a => a.focused)?.address ?? focus?.terminal;
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {
       const { agent, state } = item;
@@ -710,13 +759,13 @@ export class AgentList {
         .when(!open && !byPriority && top && top !== "idle", el => el.child(mark(t, top, true)))
         .when(!open || idle, el => el.child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(13).text_color(t.dim)));
       const choices = helperChoices();
-      return [header, ...(open ? members.flatMap(({ agent: a }) => {
+      return [{ element: header }, ...(open ? members.flatMap(({ agent: a }) => {
         const kids = helpers.get(a.address);
         const forced = kids.some(k => k.status === "blocked");
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
         const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
         return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced),
-          ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, byPriority)))];
+          ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, byPriority, active)))];
       }) : [])];
     });
   }

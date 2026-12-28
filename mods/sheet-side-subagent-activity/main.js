@@ -1,23 +1,155 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { agents, checking, keys, layout, nextCommand, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
+
+// These copies share one module. A row click can jump straight to a terminal,
+// leaving Herdr's pane history on the other list until the next sidebar entry.
+let clickedList;
+
+// A list owns the keyboard. Its rows can move on any redraw, so keep the id
+// between frames and get both the action and the scroll index from this frame.
+class RowSelection {
+  constructor(handle, part) {
+    this.handle = handle;
+    this.part = part;
+    this.scroll = ScrollHandle.new();
+    this.targets = [];
+  }
+
+  update(rows, t, rail) {
+    this.targets = [];
+    for (const [at, { id, active, activate }] of rows.entries()) {
+      if (id) {
+        this.targets.push({ id, at, active, activate });
+      }
+    }
+    // The host may clear terminal focus before the sidebar gets the keyboard.
+    const active = this.targets.find(row => row.active);
+    const previous = this.targets.find(row => row.id === this.lastActive);
+    this.lastActive = (active ?? previous)?.id;
+    const focused = this.handle.is_focused();
+    if (focused && (this.entering || !this.focused)) {
+      this.id = this.lastActive ?? this.targets[0]?.id;
+      this.entering = false;
+    }
+    const selected = this.targets.find(row => row.id === this.id);
+    // A row that disappears leaves no Enter target until the next arrow or entry.
+    this.id = selected?.id;
+    if (focused && selected) {
+      // GPUI can repaint a retained list on blur without calling render again.
+      // Let it hide the outline with the same focus handle as the list edge.
+      const outline = div().absolute().inset_0().rounded(rail ? 6 : 7)
+        .track_focus(this.handle).border(2).border_color("#00000000").focus(s => s.border_color(t.accent));
+      rows[selected.at].element.relative().child(outline);
+    }
+
+    const reveal = focused ? selected : this.part === "spaces" ? active : undefined;
+    if (this.revealed?.id !== reveal?.id || this.revealed?.at !== reveal?.at
+        || this.rail !== rail || this.focused !== focused) {
+      this.revealed = reveal;
+      this.reveal();
+    }
+    this.rail = rail;
+    this.focused = focused;
+  }
+
+  reveal() {
+    if (this.revealed) {
+      this.scroll.scroll_to_item(this.revealed.at);
+    }
+  }
+
+  key(keystroke, cx) {
+    if (!this.targets.length) {
+      return;
+    }
+    if (keystroke === "enter") {
+      this.targets.find(row => row.id === this.id)?.activate();
+      return;
+    }
+
+    // After removal only an arrow may use the active row as a starting point.
+    const start = this.id ?? this.lastActive;
+    const index = this.targets.findIndex(row => row.id === start);
+    const last = this.targets.length - 1;
+    const next = keystroke === "down" ? Math.min(last, index + 1) : index < 0 ? last : Math.max(0, index - 1);
+    this.id = this.targets[next].id;
+    cx.notify();
+  }
+}
 
 export default class SheetSide extends View {
   init(_props, cx) {
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
+    this.handle = cx.focus_handle();
     const persist = !checking();
-    if (this.part === "spaces") {
-      this.spaces = new SpaceList(cx, persist);
-      this.scroll = ScrollHandle.new();
-    } else if (this.part === "agents") {
-      this.agents = new AgentList(cx, persist);
+    if (persist) {
+      cx.spawn(async cx => {
+        for (;;) {
+          if (await nextCommand() === "focus") {
+            this.takeFocus();
+            cx.notify();
+          }
+        }
+      });
     }
+    if (this.part === "spaces" || this.part === "agents") {
+      this.selection = new RowSelection(this.handle, this.part);
+      if (this.part === "spaces") {
+        this.spaces = new SpaceList(cx, persist, this.selection);
+      } else {
+        this.agents = new AgentList(cx, persist, this.selection);
+      }
+    }
+  }
+
+  takeFocus() {
+    // Focusability applies to every copy, including the two strips outside the lists.
+    if (this.part === "top" || this.part === "foot") {
+      run("pane.go", { direction: this.part === "top" ? "down" : "up" });
+      return;
+    }
+    const target = clickedList;
+    clickedList = undefined;
+    this.selection.entering = true;
+    this.handle.focus();
+    if (target && target !== this.part) {
+      run("pane.go", { direction: target === "agents" ? "down" : "up" });
+    }
+  }
+
+  navigable(list, t) {
+    return list.track_focus(this.handle).border_l(2).border_color("#00000000").focus(s => s.border_color(t.accent))
+      .on_mouse_down("left", () => { clickedList = this.part; })
+      .on_key_down((e, cx) => {
+        if (["up", "down", "enter"].includes(e.keystroke) && this.handle.is_focused()) {
+          cx.stop_propagation();
+          this.selection.key(e.keystroke, cx);
+          return;
+        }
+        if (!["alt-j", "alt-k", "alt-l"].includes(e.keystroke)) {
+          return;
+        }
+        cx.stop_propagation();
+        clickedList = undefined;
+        let direction;
+        if (e.keystroke === "alt-j" && this.spaces) {
+          direction = "down";
+        } else if (e.keystroke === "alt-k" && this.agents) {
+          direction = "up";
+        } else if (e.keystroke === "alt-l") {
+          direction = "right";
+        } else {
+          return;
+        }
+        run("pane.go", { direction });
+      });
   }
 
   button(t, id, glyph, label, action) {
@@ -89,8 +221,13 @@ export default class SheetSide extends View {
       .child(settings);
   }
 
-  revealSpace() {
-    if (this.spaces.activeAt >= 0) this.scroll.scroll_to_item(this.spaces.activeAt);
+  scrolling(id, narrow) {
+    return v_flex().id(id).flex_1().min_h(0).px(narrow ? 0 : 8)
+      .overflow_y_scrollbar().mode("hover").track_scroll(this.selection.scroll)
+      .on_size_change((_size, cx) => {
+        this.selection.reveal();
+        cx.notify();
+      });
   }
 
   cancelSpaceDrag(cx) {
@@ -101,15 +238,7 @@ export default class SheetSide extends View {
 
   spaceList(t, narrow, mac, width) {
     const searchRow = mac && !narrow && !window()?.fullscreen;
-    const allSpaces = spaces();
-    const spaceRows = this.spaces.rows(t, narrow, allSpaces);
-    const active = allSpaces.find(s => s.active)?.id;
-    if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.narrow !== narrow) {
-      this.revealed = active;
-      this.revealedAt = this.spaces.activeAt;
-      this.narrow = narrow;
-      this.revealSpace();
-    }
+    const spaceRows = this.spaces.rows(t, narrow, spaces());
     return v_flex().size_full().min_h(0).text_size(13)
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
@@ -118,13 +247,7 @@ export default class SheetSide extends View {
       .child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
         .when(narrow, el => el.justify_center().px(0))
         .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))
-      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(narrow ? 0 : 8)
-        .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
-        .on_size_change((_size, cx) => {
-          if (this.spaces.activeAt < 0) return;
-          this.revealSpace();
-          cx.notify();
-        })
+      .child(this.scrolling("sheet-spaces", narrow)
         .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
         .children(spaceRows));
   }
@@ -139,8 +262,7 @@ export default class SheetSide extends View {
       .when(!narrow && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
-      .child(v_flex().id("sheet-agents").flex_1().min_h(0).px(narrow ? 0 : 8)
-        .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow, cx)))
+      .child(this.scrolling("sheet-agents", narrow).children(this.agents.rows(t, narrow, cx)))
       .when(narrow, el => el.child(h_flex().h(28).flex_none().items_center().justify_center()
         .child(div().id("sheet-agents-expand").text_color(t.dim).hover(s => s.text_color(t.foreground)).tooltip("Expand sidebar")
           .on_click(toggleSidebar).child("»"))));
@@ -157,8 +279,8 @@ export default class SheetSide extends View {
     switch (this.part) {
       case "top": return this.top(t, narrow, window()?.platform === "macos", width);
       case "foot": return this.footer(t, narrow);
-      case "agents": return this.agents ? this.agentList(t, narrow, cx) : div().size_full();
-      default: return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width) : div().size_full();
+      case "agents": return this.navigable(this.agentList(t, narrow, cx), t);
+      default: return this.navigable(this.spaceList(t, narrow, window()?.platform === "macos", width), t);
     }
   }
 }

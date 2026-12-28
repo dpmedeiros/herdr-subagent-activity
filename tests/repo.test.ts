@@ -171,12 +171,14 @@ function appGlobals(execs: unknown[][]): Record<string, unknown> {
   const sidebar = { id: "root", children: [{ id: "sidebar", size: { px: 268 } }] };
   return {
     View: class {}, div: fakeElement, image: fakeElement, svg: fakeElement, h_flex: fakeElement, v_flex: fakeElement,
+    ScrollHandle: { new: () => ({ scroll_to_item(_index: number) {} }) },
     agents: () => [agent], terminals: () => [terminal], focused: () => null, hc: async () => ({ code: 0 }),
     panes: () => [{ tab: agent.tab, terminal: "t1", program, title: agent.title }],
     spaces: () => [{ tabs: [{ id: agent.tab, name: agent.title, named: true }] }],
     run() {}, shared: () => null, setShared() {}, setAgentOrder() {}, layoutOptions: () => ({}), layout: () => sidebar,
     window: () => ({ visible: true, platform: "linux" }), theme: () => ({}), props: () => ({ part: "agents" }),
     checking: () => false, keys: () => [], openOverlay() {}, updates: () => ({ app: {}, mode: "auto" }),
+    nextCommand: () => new Promise<string>(() => {}),
     exec: (...args: unknown[]) => { execs.push(args); return Promise.resolve({ stdout: META_FILE }); },
     SidebarMenu: class {}, SpaceList: class {}, formatShortcut: () => "", icon: fakeElement,
     localStorage: { getItem: () => null, setItem() {} },
@@ -194,9 +196,14 @@ function mountAgentsPart() {
   const cx = {
     spawn: (body: (cx: unknown) => Promise<void>) => spawned.push(body), notify() {}, sleep: async () => {},
     timer: { every() {}, after() {} },
+    focus_handle: () => ({ focus() {}, is_focused: () => false }),
   };
   const view = new SheetSide();
   view.init({}, cx);
+  // Start persistent command listeners separately so only render tasks count toward the lookup.
+  for (const task of spawned.splice(0)) {
+    void task(cx);
+  }
   return { view, cx, spawned, execs };
 }
 
